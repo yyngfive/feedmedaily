@@ -33,7 +33,7 @@ Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
 SetupIconFile={#MyIconFile}
-UninstallDisplayIcon={app}\{#MyTrayExeName}
+UninstallDisplayIcon={app}\feedmedaily.ico
 CloseApplications=yes
 RestartApplications=no
 
@@ -128,8 +128,8 @@ Source: "{#MyBuildDir}\FeedMeDailyTray.exe"; DestDir: "{tmp}"; DestName: "{#MySh
 Source: "{#MyBuildDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyTrayExeName}"; Parameters: "--root ""{app}"" --open-if-running"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyTrayExeName}"; Parameters: "--root ""{app}"" --open-if-running"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyTrayExeName}"; Parameters: "--root ""{app}"" --open-if-running"; IconFilename: "{app}\feedmedaily.ico"; IconIndex: 0
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyTrayExeName}"; Parameters: "--root ""{app}"" --open-if-running"; IconFilename: "{app}\feedmedaily.ico"; IconIndex: 0; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyTrayExeName}"; Parameters: "--root ""{app}"" --open"; Description: "Launch {#MyAppName} tray and open Web UI"; Flags: nowait postinstall skipifsilent

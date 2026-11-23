@@ -2,6 +2,7 @@ import {WorkDataBackup} from "./WorkDataBackup";
 import type {JobInfo} from "../../shared/types";
 import { Button, Chip, Spinner } from "@heroui/react";
 import React from "react";
+import {colorThemes, type ColorTheme} from "../../app/theme";
 
 import { fetchZoteroCollections } from "../../api/client";
 import { SelectField } from "../../shared/components/SelectField";
@@ -13,7 +14,9 @@ function fieldValue(fields: SettingsConfigField[], key: string) {
   return fields.find((field) => field.key === key)?.value ?? "";
 }
 
-export function AppTab({ jobs, onJob, appControlBusy, onExitApp, onOpenAppTarget, appMeta, appUpdate, appUpdateChecking, configFields, configSaving, onCheckForUpdates, onDeleteScheduler, onSaveConfig, onSaveScheduler, scheduler, schedulerSaving }: {
+export function AppTab({ colorTheme, onColorThemeChange, jobs, onJob, appControlBusy, onExitApp, onOpenAppTarget, appMeta, appUpdate, appUpdateChecking, configFields, configSaving, onCheckForUpdates, onDeleteScheduler, onSaveConfig, onSaveScheduler, scheduler, schedulerSaving }: {
+  colorTheme: ColorTheme;
+  onColorThemeChange: (theme: ColorTheme) => void;
   jobs: JobInfo[];
   onJob: (job: JobInfo) => void;
   appControlBusy: boolean;
@@ -83,8 +86,19 @@ export function AppTab({ jobs, onJob, appControlBusy, onExitApp, onOpenAppTarget
     <div className="space-y-6">
       <div className="border-b border-(--line) pb-4">
         <h2 className="text-xl font-semibold text-(--ink)">App</h2>
-        <p className="mt-1 text-sm text-muted">Updates, integrations, and local automation.</p>
+        <p className="mt-1 text-sm text-muted">Appearance, updates, integrations, and local automation.</p>
       </div>
+
+      <section className="border-b border-(--line) pb-6" aria-labelledby="app-theme-heading">
+        <h3 id="app-theme-heading" className="text-sm font-semibold text-(--ink)">Theme</h3>
+        <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Color theme">
+          {colorThemes.map((theme) => (
+            <Button key={theme.id} size="sm" variant={colorTheme === theme.id ? "primary" : "outline"} aria-pressed={colorTheme === theme.id} onPress={() => onColorThemeChange(theme.id)}>
+              {theme.label}
+            </Button>
+          ))}
+        </div>
+      </section>
 
       <section className="border-b border-(--line) pb-6">
         <div className="flex flex-wrap items-start justify-between gap-3">

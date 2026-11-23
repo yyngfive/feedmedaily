@@ -21,8 +21,9 @@ export function TopBar({
   return (
     <header className="z-30 h-16 flex-none border-b border-(--line) bg-(--paper)">
       <div className="mx-auto flex h-full max-w-375 items-center gap-4 px-4">
-        <div className="min-w-0 shrink-0">
-          <h1 className="text-xl font-semibold leading-6 text-(--ink)">FeedMeDaily</h1>
+        <div className="flex min-w-0 shrink-0 items-center gap-2.5">
+          <img src="/favicon.svg" alt="" aria-hidden="true" className="size-8 rounded-lg border border-(--line)" />
+          <h1 className="text-xl font-semibold leading-6 tracking-tight text-(--ink) max-[400px]:sr-only">FeedMeDaily</h1>
         </div>
 
         <div className="min-w-0 flex-1">

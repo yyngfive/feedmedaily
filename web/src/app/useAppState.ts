@@ -1,4 +1,5 @@
 import React from "react";
+import {parseColorTheme, type ColorTheme} from "./theme";
 
 import type {AdminTab} from "../features/admin/AdminPanel";
 import type {
@@ -110,6 +111,10 @@ export function useAppState() {
   const [appControlBusy, setAppControlBusy] = React.useState(false);
   const [adminTab, setAdminTab] = React.useState<AdminTab>("dashboard");
   const [themePreference, setThemePreference] = React.useState<"system" | "light" | "dark">("system");
+  const [colorTheme, setColorTheme] = React.useState<ColorTheme>(() => {
+    try { return parseColorTheme(window.localStorage.getItem("feedmedaily-color-theme")); }
+    catch { return "monochrome"; }
+  });
   const [systemTheme, setSystemTheme] = React.useState<"light" | "dark">("light");
   const knownJobStateRef = React.useRef(new Map<string, string>());
   const jobsHydratedRef = React.useRef(false);
@@ -177,6 +182,11 @@ export function useAppState() {
     return () => media.removeEventListener("change", applySystemTheme);
   }, []);
   React.useEffect(() => { document.documentElement.dataset.theme = resolvedTheme; }, [resolvedTheme]);
+  React.useEffect(() => {
+    document.documentElement.dataset.palette = colorTheme;
+    try { window.localStorage.setItem("feedmedaily-color-theme", colorTheme); }
+    catch { /* 浏览器禁用存储时，当前页面仍可切换配色。 */ }
+  }, [colorTheme]);
   React.useEffect(() => { window.localStorage.setItem("feedmedaily-theme", themePreference); }, [themePreference]);
   React.useEffect(() => { markReadRequestRef.current = markReadRequest; }, [markReadRequest]);
   React.useEffect(() => { profileRef.current = profile; }, [profile]);
@@ -201,7 +211,7 @@ export function useAppState() {
     zoteroPaper, setZoteroPaper, zoteroCollections, setZoteroCollections,
     zoteroCollectionKey, setZoteroCollectionKey, zoteroLoading, setZoteroLoading,
     zoteroSaving, setZoteroSaving, zoteroError, setZoteroError, busy, setBusy,
-    appControlBusy, setAppControlBusy, adminTab, setAdminTab, themePreference, setThemePreference,
+    appControlBusy, setAppControlBusy, adminTab, setAdminTab, themePreference, setThemePreference, colorTheme, setColorTheme,
     systemTheme, knownJobStateRef, jobsHydratedRef, bootstrapRefreshRef, activeJobMessageRef,
     queuedRefreshRef, markReadRequestRef, localMutationRef, profileRef, pendingReadOverridesRef,
     selectedIdRef, markReadSequenceRef, feedbackMutationSequenceRef, reportRefreshSequenceRef,

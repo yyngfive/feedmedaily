@@ -1,4 +1,5 @@
 import type {CustomReclassifyRequest} from "../../api/client";
+import type {ColorTheme} from "../../app/theme";
 import {Button} from "@heroui/react";
 import React from "react";
 
@@ -40,6 +41,8 @@ const modelSections = new Set(["Classifier tuning", "Profile model"]);
 const appSections = new Set(["Zotero", "Local app"]);
 
 export type AdminPanelProps = {
+  colorTheme: ColorTheme;
+  onColorThemeChange: (theme: ColorTheme) => void;
   activeTab: AdminTab;
   appMeta: AppMeta | null;
   appUpdate: AppUpdate | null;
@@ -250,7 +253,7 @@ export function AdminPanel(props: AdminPanelProps) {
               </AdminDisclosure>
             </div>
             <div hidden={props.activeTab !== "app"}>
-              <AppTab jobs={props.jobs} onJob={props.onJob} appControlBusy={props.appControlBusy} onExitApp={props.onExitApp} onOpenAppTarget={props.onOpenAppTarget} appMeta={props.appMeta} appUpdate={props.appUpdate} appUpdateChecking={props.appUpdateChecking} configFields={appFields} configSaving={props.configSaving} onCheckForUpdates={props.onCheckForUpdates} onDeleteScheduler={props.onDeleteScheduler} onSaveConfig={props.onSaveConfig} onSaveScheduler={props.onSaveScheduler} scheduler={props.scheduler} schedulerSaving={props.schedulerSaving} />
+              <AppTab colorTheme={props.colorTheme} onColorThemeChange={props.onColorThemeChange} jobs={props.jobs} onJob={props.onJob} appControlBusy={props.appControlBusy} onExitApp={props.onExitApp} onOpenAppTarget={props.onOpenAppTarget} appMeta={props.appMeta} appUpdate={props.appUpdate} appUpdateChecking={props.appUpdateChecking} configFields={appFields} configSaving={props.configSaving} onCheckForUpdates={props.onCheckForUpdates} onDeleteScheduler={props.onDeleteScheduler} onSaveConfig={props.onSaveConfig} onSaveScheduler={props.onSaveScheduler} scheduler={props.scheduler} schedulerSaving={props.schedulerSaving} />
             </div>
           </main>
         </div>

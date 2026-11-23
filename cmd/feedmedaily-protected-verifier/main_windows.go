@@ -21,28 +21,29 @@ const (
 	windowHeight = 920
 	statusHeight = 64
 
-	wmDestroy     = 0x0002
-	wmSize        = 0x0005
-	wmClose       = 0x0010
-	wmAppAction   = 0x8001
-	wsCaption     = 0x00C00000
-	wsSysMenu     = 0x00080000
-	wsThickFrame  = 0x00040000
-	wsMinimizeBox = 0x00020000
-	wsMaximizeBox = 0x00010000
-	wsVisible     = 0x10000000
-	wsChild       = 0x40000000
-	wsExTopmost   = 0x00000008
-	swShow        = 5
-	colorWindow   = 5
-	cwUseDefault  = ^uintptr(0x7fffffff)
-	maxNavRetries = 3
-	idcArrow      = 32512
-	hwndTopmost   = ^uintptr(0)
-	hwndNoTopmost = ^uintptr(1)
-	swpNoMove     = 0x0002
-	swpNoSize     = 0x0001
-	swpShowWindow = 0x0040
+	wmDestroy        = 0x0002
+	wmSize           = 0x0005
+	wmClose          = 0x0010
+	wmAppAction      = 0x8001
+	wsCaption        = 0x00C00000
+	wsSysMenu        = 0x00080000
+	wsThickFrame     = 0x00040000
+	wsMinimizeBox    = 0x00020000
+	wsMaximizeBox    = 0x00010000
+	wsVisible        = 0x10000000
+	wsChild          = 0x40000000
+	swRestore        = 9
+	colorWindow      = 5
+	cwUseDefault     = ^uintptr(0x7fffffff)
+	maxNavRetries    = 3
+	idcArrow         = 32512
+	hwndTopmost      = ^uintptr(0)
+	hwndNoTopmost    = ^uintptr(1)
+	swpNoMove        = 0x0002
+	swpNoSize        = 0x0001
+	swpShowWindow    = 0x0040
+	challengeGrace   = 8 * time.Second
+	quietFeedTimeout = 30 * time.Second
 )
 
 var (
@@ -113,6 +114,9 @@ type verifierApp struct {
 	navigationRetries map[string]int
 	completionPosted  bool
 	needsUserPosted   bool
+	windowShown       bool
+	challengeTimer    *time.Timer
+	feedWatchdog      *time.Timer
 }
 
 var activeApp *verifierApp
@@ -169,15 +173,6 @@ func (a *verifierApp) run() error {
 	})
 	a.chromium = chromium
 
-	procShowWindow.Call(hwnd, swShow)
-	procSetForegroundWin.Call(hwnd)
-	procSetWindowPos.Call(hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpShowWindow)
-	time.AfterFunc(1200*time.Millisecond, func() {
-		a.enqueue(func() {
-			procSetWindowPos.Call(hwnd, hwndNoTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpShowWindow)
-		})
-	})
-
 	if !chromium.Embed(hwnd) {
 		return fmt.Errorf("embed WebView2")
 	}
@@ -185,12 +180,40 @@ func (a *verifierApp) run() error {
 	if err := a.registerResponseHandler(); err != nil {
 		return err
 	}
-	time.AfterFunc(60*time.Second, func() {
-		a.enqueue(func() { a.postNeedsUserIfNeeded("watchdog fired") })
-	})
+	if a.opts.ShowWindow {
+		a.showWindow("requested by user")
+		if a.completionPosted {
+			return nil
+		}
+	}
 	a.navigateNextFeed()
 	a.messageLoop()
+	a.stopFeedTimers()
 	return nil
+}
+
+func (a *verifierApp) showWindow(reason string) {
+	if a.windowShown {
+		return
+	}
+	if err := a.chromium.Show(); err != nil {
+		a.failAndClose(fmt.Sprintf("show verification browser: %v", err))
+		return
+	}
+	a.windowShown = true
+	procShowWindow.Call(a.hwnd, swRestore)
+	a.chromium.Resize()
+	procSetForegroundWin.Call(a.hwnd)
+	procSetWindowPos.Call(a.hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpShowWindow)
+	a.chromium.Focus()
+	a.log.Printf("window shown reason=%s", reason)
+	time.AfterFunc(1200*time.Millisecond, func() {
+		a.enqueue(func() {
+			if !a.completionPosted {
+				procSetWindowPos.Call(a.hwnd, hwndNoTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize)
+			}
+		})
+	})
 }
 
 func (a *verifierApp) createWindow() (uintptr, error) {
@@ -209,9 +232,10 @@ func (a *verifierApp) createWindow() (uintptr, error) {
 	if atom, _, err := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc))); atom == 0 {
 		return 0, fmt.Errorf("register verifier window class: %w", err)
 	}
-	style := uintptr(wsCaption | wsSysMenu | wsThickFrame | wsMinimizeBox | wsMaximizeBox | wsVisible)
+	// Keep a normal, sized WebView2 host; only its initial window visibility changes.
+	style := uintptr(wsCaption | wsSysMenu | wsThickFrame | wsMinimizeBox | wsMaximizeBox)
 	hwnd, _, err := procCreateWindowExW.Call(
-		wsExTopmost,
+		0,
 		uintptr(unsafe.Pointer(className)),
 		uintptr(unsafe.Pointer(title)),
 		style,
@@ -286,6 +310,7 @@ func (a *verifierApp) setStatus(text string) {
 }
 
 func (a *verifierApp) navigateNextFeed() {
+	a.stopFeedTimers()
 	if len(a.remaining) == 0 {
 		a.completeAndClose()
 		return
@@ -294,7 +319,32 @@ func (a *verifierApp) navigateNextFeed() {
 	a.remaining = a.remaining[1:]
 	a.setStatus(fmt.Sprintf("Opening protected feed %d/%d. If Cloudflare appears, complete the check and keep this window open.", len(a.capturedFeeds)+1, len(a.opts.FeedURLs)))
 	a.log.Printf("navigate feed=%s", a.currentFeedURL)
+	a.feedWatchdog = a.revealAfter(a.currentFeedURL, quietFeedTimeout, "feed capture watchdog")
 	a.chromium.Navigate(a.currentFeedURL)
+}
+
+func (a *verifierApp) stopFeedTimers() {
+	if a.challengeTimer != nil {
+		a.challengeTimer.Stop()
+		a.challengeTimer = nil
+	}
+	if a.feedWatchdog != nil {
+		a.feedWatchdog.Stop()
+		a.feedWatchdog = nil
+	}
+}
+
+func (a *verifierApp) revealAfter(feedURL string, delay time.Duration, reason string) *time.Timer {
+	return time.AfterFunc(delay, func() {
+		a.enqueue(func() {
+			if a.completionPosted || a.currentFeedURL != feedURL {
+				return
+			}
+			if _, captured := a.capturedFeeds[feedURL]; !captured {
+				a.postNeedsUserIfNeeded(reason)
+			}
+		})
+	})
 }
 
 func (a *verifierApp) registerResponseHandler() error {
@@ -467,8 +517,9 @@ func (a *verifierApp) onResponseBody(feedURL, contentType, body string) {
 	if looksLikeChallenge(contentType, body) {
 		a.log.Printf("challenge detected feed=%s", feedURL)
 		a.enqueue(func() {
-			a.setStatus("Cloudflare still needs a human check in this window. Complete it once and FeedMeDaily will keep trying the remaining protected feeds automatically.")
-			a.postNeedsUserIfNeeded("")
+			if a.currentFeedURL == feedURL && a.challengeTimer == nil {
+				a.challengeTimer = a.revealAfter(feedURL, challengeGrace, "challenge persisted")
+			}
 		})
 	}
 }
@@ -482,6 +533,11 @@ func (a *verifierApp) postNeedsUserIfNeeded(reason string) {
 	a.needsUserPosted = true
 	feedURL := a.currentFeedURL
 	a.mu.Unlock()
+	a.setStatus("This feed has not resolved to XML. Complete any browser check shown below and keep the window open while FeedMeDaily collects the feed.")
+	a.showWindow(reason)
+	if a.completionPosted {
+		return
+	}
 	if reason != "" {
 		a.log.Printf("needs_user %s feed=%s", reason, feedURL)
 	}

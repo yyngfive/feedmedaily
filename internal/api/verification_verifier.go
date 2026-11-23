@@ -74,10 +74,13 @@ func startVerificationWindowFlow(settings config.Settings, pending *pendingVerif
 		return err
 	}
 	commandArgs = append(commandArgs, "--user-data-dir", userDataDir)
+	if pending.ShowWindow.Load() {
+		commandArgs = append(commandArgs, "--show-window")
+	}
 	for _, feedURL := range pending.FeedURLs {
 		commandArgs = append(commandArgs, "--feed-url", feedURL)
 	}
-	return startVerifierProcess(settings, pending, binaryPath, commandArgs, userDataDir, "Started the protected-feed verifier window process.")
+	return startVerifierProcess(settings, pending, binaryPath, commandArgs, userDataDir, "Started the protected-feed verifier process.")
 }
 
 func startVerifierProcess(settings config.Settings, pending *pendingVerification, binaryPath string, commandArgs []string, userDataDir string, message string) error {

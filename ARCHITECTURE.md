@@ -69,10 +69,11 @@ The API service reuses long-lived SQLite stores across requests instead of reope
 Cloudflare-protected or challenge-gated feeds use a Windows-first verification assist flow:
 
 - a fetch job can move to `waiting_for_user` when the backend detects a challenge page or a Cloudflare-style `403`
-- the UI opens a dedicated native WebView2 verifier helper with a persistent host-scoped profile under `data/verification-profiles/<host>`
+- the backend starts a dedicated native WebView2 verifier helper with a persistent host-scoped profile under `data/verification-profiles/<host>`; its normal, sized host window initially stays hidden while the browser continues navigating and capturing XML
 - protected-feed requests are grouped by `verification_host`, so one verifier session can walk multiple feeds on the same host without reopening a fresh challenge flow for each feed
 - once the protected page resolves to RSS/Atom/RDF content, the verifier POSTs the captured XML back to `/api/feeds/verification/callback`
-- if the native helper cannot capture XML quickly, it posts a `needs_user` callback so the admin UI stays in explicit verification mode instead of appearing stuck on the last fetch item
+- if a challenge persists for 8 seconds, or a feed has not produced XML after 30 seconds, the helper restores and foregrounds its window before posting `needs_user`; both timers are scoped to the current feed and cancelled when moving on, so later feeds retain the same fallback
+- an explicit Reopen Verification Window request passes `--show-window`, bypassing quiet recovery and displaying the same host profile immediately; background recovery does not use process-launch flags that could prevent later window display
 - the backend judges a verifier window that exits early by its delivery state, not by how fast it returned: a warm `verification-profiles` host profile finishes the capture in ~500 ms without human input, and that fast exit is a success as long as the callback delivered XML; captured XML is kept even when the verification path also reports a warning, so a protected feed cannot silently lose its window of papers
 - the backend resumes the paused fetch loop by injecting that XML into the normal Go feed parser without restarting already completed feeds
 - if the verifier exits without captured XML, the job stays in `waiting_for_user` and the admin panel can switch that same verification into a system-browser fallback via `/api/feeds/verification/browser`
@@ -182,7 +183,7 @@ Behavioral baseline:
 - if a profile exists but no feeds exist, the app switches into a feed-initialization empty state once feed loading resolves
 - the default review view is `Unread + Last 30 days`
 - FiltersSidebar owns filters and report/profile context; relevance counts appear only in PaperListSection. The workspace has no footer; Settings → App owns app exit, version/update information, and directory-opening actions.
-- paper cards prioritize titles and metadata, with classification/feedback chips below; DetailPanel owns a two-column action group (`Open article`, read state, Zotero, feedback) and a single scrolling reading surface for authors and abstracts. Shared CSS maps HeroUI surfaces and controls to the app palette and 8px container/control radius.
+- paper cards prioritize titles and metadata, with classification/feedback chips below; DetailPanel owns a two-column action group (`Open article`, read state, Zotero, feedback) and a single scrolling reading surface for authors and abstracts. Shared CSS maps HeroUI surfaces and controls to 8px container/control radii and three palettes: Black (default monochrome), Green (classic), and Blue (HeroUI default, blue/violet/gray relevance). Settings → App changes `useAppState`'s color theme, applied through `data-palette` and saved as `feedmedaily-color-theme` in browser storage independently of light/dark mode. Monochrome relevance chips use solid/soft/outlined treatments; other palettes use colored soft chips. Success/warning/error remain semantic status colors. The original folded-paper/RSS logo is recolored black and exported once for the Web header, favicon, README, tray, installer, shortcuts, and uninstall entry.
 - Zotero collection loading (including Settings connection testing) fetches the library-wide collections endpoint in pages of 100 and reconstructs parent paths locally from `parentCollection`, without per-folder network requests. Collection data remains freshly fetched on each load.
 - paper cards stay summary-only
 - paper actions live in the detail panel

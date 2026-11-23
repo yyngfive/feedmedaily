@@ -80,6 +80,9 @@ func TestAdminRunWaitsForCloudflareVerificationAndResumes(t *testing.T) {
 	if startRecorder.Code != http.StatusOK {
 		t.Fatalf("verification start = %d %s", startRecorder.Code, startRecorder.Body.String())
 	}
+	if !pending.ShowWindow.Load() {
+		t.Fatal("explicit reopen must request an immediately visible window")
+	}
 	callbackBody := `{"verification_id":"` + pending.ID + `","status":"success","content_type":"application/xml","feed_xml":"<rdf:RDF />","error":""}`
 	callbackRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(callbackRecorder, httptest.NewRequest(http.MethodPost, "/api/feeds/verification/callback", strings.NewReader(callbackBody)))

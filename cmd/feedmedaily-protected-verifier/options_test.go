@@ -27,6 +27,16 @@ func TestParseOptionsDeduplicatesFeedURLs(t *testing.T) {
 	if len(opts.FeedURLs) != 2 {
 		t.Fatalf("feed urls = %#v", opts.FeedURLs)
 	}
+	if opts.ShowWindow {
+		t.Fatal("automatic verification should start quietly")
+	}
+}
+
+func TestParseOptionsExplicitWindow(t *testing.T) {
+	opts, err := parseOptions([]string{"--verification-id", "v", "--verification-host", "example.com", "--callback-url", "http://127.0.0.1/callback", "--user-data-dir", "profile", "--feed-url", "https://example.com/rss", "--show-window"})
+	if err != nil || !opts.ShowWindow {
+		t.Fatalf("explicit window request = %#v, %v", opts, err)
+	}
 }
 
 func TestParseOptionsRequiresCoreFields(t *testing.T) {

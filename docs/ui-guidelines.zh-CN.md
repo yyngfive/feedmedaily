@@ -25,6 +25,9 @@
 
 ### 2.1 颜色与 Surface
 
+- Settings → App 的 Theme 提供三个即时切换按钮：Black（默认黑白灰）、Green（最初版本的绿／琥珀／灰配色）和 Blue（HeroUI 默认配色：蓝色主操作，Direct 蓝色、Indirect 紫色、Unrelated 中性灰）。选择保存在当前浏览器中，刷新和关闭设置后仍生效；与顶栏 Light / Dark / Auto 明暗偏好独立，不修改后端或系统主题。
+- 黑白主题中，Direct 为实色反白（暗色反转）、Indirect 为浅灰底、Unrelated 为透明底描边；分类筛选按钮选中后统一使用实色反白。其余主题中，分类使用对应语义色的浅底标签与筛选高亮。hover 与键盘焦点单独可辨，不能因 hover 丢失文字对比。所有主题保留现有 8px 圆角与阅读密度，主题 Chip 保持 default 中性色；错误、警告和成功保留必要语义色。
+- Logo 保留原绿色版本的圆角方形、折角纸张和 RSS 波纹造型，底色改为黑色、纸张和波纹保持白色、折角改灰色。`assets/branding/feedmedaily-icon-master.png` 为图像原稿，使用 `tools/generate_brand_assets.py` 统一裁切留白并导出 PNG、ICO、ICNS 与内嵌同版 PNG 的 SVG；Web favicon 与顶栏、README、托盘、安装器及快捷方式共用这些导出。400px 及以下顶栏仅显示图标，产品名称保留给屏幕阅读器，避免挤压主题与设置按钮。
 - 使用 `web/src/styles.css` 中的语义变量，不在功能组件中创造相近但不一致的灰色或白色。
 - `--paper` 用于页面背景或导航层，`--paper-accent` 用于主要内容 Surface 和表单控件。
 - Settings 右侧内容、展开内容和输入控件使用统一的 `--paper-accent`；左侧导航可使用 `--paper` 建立区域区分。
@@ -36,7 +39,7 @@
 
 - 默认使用 `--line` 的一层弱边框表达容器边界。
 - Button、Card、InputGroup、输入框、下拉框与普通容器统一采用 `--control-radius`（8px）；`rounded-md`、`rounded-lg` 在项目中均映射到该变量。状态 Chip 保留胶囊形，Checkbox 保留 4px 圆角。
-- HeroUI 的背景、Surface、浮层、文字、边框和焦点变量映射到项目语义变量；亮暗模式使用同一映射，暗色主按钮采用深色前景以保证对比。
+- HeroUI 的背景、Surface、浮层、文字、边框和焦点变量映射到项目语义变量；前景色随所选配色与明暗模式调整，保证主按钮对比。
 - 同一页面不要混用多套显著不同的圆角尺度。
 - 下拉选项与 collection 列表项的 hover、选中和焦点背景统一使用 8px 圆角，不沿用组件库的胶囊形选项。
 - 设置页保持低层级、低装饰；默认不使用阴影，抽屉本身等需要表达浮层关系的场景除外。
