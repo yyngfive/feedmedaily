@@ -1,6 +1,6 @@
 # FeedMeDaily
 
-![FeedMeDaily banner](./assets/branding/feedmedaily-icon.svg)
+<img src="./assets/branding/feedmedaily-icon.png" alt="FeedMeDaily Logo" width="160" height="160" />
 
 FeedMeDaily 是一个面向科研 RSS 的本地论文筛选工具。它可以抓取期刊 RSS、按兴趣清单（Profile）规则调用 LLM 做相关性分类、提供本地 Web 界面进行阅读和反馈，并支持把选中的论文保存到 Zotero。
 

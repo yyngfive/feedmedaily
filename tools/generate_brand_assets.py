@@ -53,21 +53,6 @@ def square_with_padding(image: Image.Image, size: int = 1024, padding: int = 48)
     return canvas
 
 
-def write_embedded_svg(png_image: Image.Image, target: Path) -> None:
-    buffer = BytesIO()
-    png_image.save(buffer, format="PNG")
-    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
-    target.write_text(
-        (
-            '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" '
-            'viewBox="0 0 1024 1024">'
-            f'<image href="data:image/png;base64,{encoded}" width="1024" height="1024"/>'
-            "</svg>"
-        ),
-        encoding="utf-8",
-    )
-
-
 def main() -> None:
     BRAND_DIR.mkdir(parents=True, exist_ok=True)
     WEB_PUBLIC_DIR.mkdir(parents=True, exist_ok=True)
@@ -88,8 +73,18 @@ def main() -> None:
     favicon = icon.resize((64, 64), Image.Resampling.LANCZOS)
     favicon.save(WEB_PUBLIC_DIR / "favicon.png")
 
-    write_embedded_svg(icon, BRAND_DIR / "feedmedaily-icon.svg")
-    write_embedded_svg(icon, WEB_PUBLIC_DIR / "favicon.svg")
+    # Both SVG wrappers use the same exported artwork as the desktop icons.
+    buffer = BytesIO()
+    icon.save(buffer, format="PNG")
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" '
+        'viewBox="0 0 1024 1024">'
+        f'<image href="data:image/png;base64,{encoded}" width="1024" height="1024"/>'
+        '</svg>\n'
+    )
+    (BRAND_DIR / "feedmedaily-icon.svg").write_text(svg, encoding="utf-8")
+    (WEB_PUBLIC_DIR / "favicon.svg").write_text(svg, encoding="utf-8")
 
 
 if __name__ == "__main__":

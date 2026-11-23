@@ -3,6 +3,99 @@
 @import "react-diff-view/style/index.css";
 
 :root {
+  /* Monochrome palette; keep the workspace's existing spacing and radii. */
+  --paper: #f4f4f4;
+  --paper-accent: #ffffff;
+  --ink: #1a1a1a;
+  --subtle-ink: #505050;
+  --body: #424242;
+  --muted: #666666;
+  --line: #dedede;
+  --line-strong: #a3a3a3;
+  --accent: #171717;
+  --direct: #242424;
+  --indirect: #4d4d4d;
+  --unrelated: #666666;
+  --unread: var(--accent);
+  --success-bg: #ecfdf5;
+  --success-line: #6ee7b7;
+  --success-ink: #065f46;
+  --warning-bg: #fffbeb;
+  --warning-line: #fcd34d;
+  --warning-ink: #92400e;
+  --danger-bg: #fff1f2;
+  --danger-line: #fda4af;
+  --danger-ink: #9f1239;
+  --info-bg: #eff6ff;
+  --info-line: #93c5fd;
+  --info-ink: #1d4ed8;
+  --control-radius: 8px;
+  --field-radius: var(--control-radius);
+  --background: var(--paper);
+  --foreground: var(--ink);
+  --surface: var(--paper-accent);
+  --surface-foreground: var(--ink);
+  --surface-secondary: var(--default);
+  --surface-secondary-foreground: var(--ink);
+  --surface-tertiary: var(--default);
+  --surface-tertiary-foreground: var(--ink);
+  --overlay: var(--paper-accent);
+  --overlay-foreground: var(--ink);
+  --default: #eeeeee;
+  --default-foreground: var(--ink);
+  --border: var(--line);
+  --separator: var(--line);
+  --focus: var(--accent);
+  --link: var(--accent);
+  --accent-foreground: #ffffff;
+  --segment: var(--paper-accent);
+  --segment-foreground: var(--ink);
+  --scrollbar: var(--line-strong);
+  --field-background: var(--paper-accent);
+  --field-foreground: var(--ink);
+  --field-border: var(--line);
+  --field-border-width: 1px;
+  --surface-shadow: none;
+  /* HeroUI 3.0 soft chips otherwise use the raw yellow/green as text. */
+  --color-success-soft-foreground: var(--success-ink);
+  --color-warning-soft-foreground: var(--warning-ink);
+  --color-danger-soft-foreground: var(--danger-ink);
+}
+
+:root[data-theme="dark"] {
+  --paper: #101010;
+  --paper-accent: #1b1b1b;
+  --ink: #f0f0f0;
+  --subtle-ink: #bdbdbd;
+  --body: #dddddd;
+  --muted: #a6a6a6;
+  --line: #353535;
+  --line-strong: #646464;
+  --surface-secondary: var(--default);
+  --surface-tertiary: var(--default);
+  --default: #2c2c2c;
+  --segment: #3b3b3b;
+  --direct: #f0f0f0;
+  --indirect: #c5c5c5;
+  --unrelated: #a6a6a6;
+  --success-bg: #0f2f26;
+  --success-line: #1f8f67;
+  --success-ink: #b7f7d6;
+  --warning-bg: #3a2a0e;
+  --warning-line: #a16207;
+  --warning-ink: #fde68a;
+  --danger-bg: #3c1620;
+  --danger-line: #be4b62;
+  --danger-ink: #fecdd3;
+  --info-bg: #15253f;
+  --info-line: #2563eb;
+  --info-ink: #bfdbfe;
+  --accent: #f0f0f0;
+  --accent-foreground: #151515;
+}
+
+/* Color palettes are independent of the light/dark preference. */
+:root[data-palette="classic"] {
   --paper: #f6f7f9;
   --paper-accent: #ffffff;
   --ink: #172026;
@@ -52,9 +145,11 @@
   --field-border: var(--line);
   --field-border-width: 1px;
   --surface-shadow: none;
+  --segment: var(--paper-accent);
+  --indirect: var(--warning-ink);
 }
 
-:root[data-theme="dark"] {
+:root[data-palette="classic"][data-theme="dark"] {
   --paper: #0f1720;
   --paper-accent: #17212b;
   --ink: #edf3f7;
@@ -81,6 +176,50 @@
   --info-bg: #15253f;
   --info-line: #2563eb;
   --info-ink: #bfdbfe;
+  --segment: #344554;
+}
+
+:root[data-palette="heroui"] {
+  --paper: oklch(97.02% 0 0);
+  --paper-accent: #ffffff;
+  --ink: oklch(21.03% 0.0059 285.89);
+  --subtle-ink: #454545;
+  --body: #333333;
+  --muted: oklch(55.17% 0.0138 285.94);
+  --line: oklch(90% 0.004 286.32);
+  --line-strong: #a3a3a3;
+  --accent: oklch(62.04% 0.195 253.83);
+  --accent-foreground: #ffffff;
+  --default: oklch(94% 0.001 286.375);
+  --direct: #1d4ed8;
+  --indirect: #6d28d9;
+  --unrelated: #52525b;
+  --unread: var(--accent);
+  --surface-secondary: oklch(95.24% 0.0013 286.37);
+  --surface-tertiary: oklch(93.73% 0.0013 286.37);
+  --segment: #ffffff;
+}
+
+:root[data-palette="heroui"][data-theme="dark"] {
+  --paper: oklch(12% 0.005 285.823);
+  --paper-accent: oklch(21.03% 0.0059 285.89);
+  --ink: #fcfcfc;
+  --subtle-ink: #cccccc;
+  --body: #e0e0e0;
+  --muted: oklch(70.5% 0.015 286.067);
+  --line: oklch(28% 0.006 286.033);
+  --line-strong: #626262;
+  --default: oklch(27.4% 0.006 286.033);
+  --direct: #93c5fd;
+  --indirect: #c4b5fd;
+  --unrelated: #a1a1aa;
+  --surface-secondary: oklch(25.7% 0.0037 286.14);
+  --surface-tertiary: oklch(27.21% 0.0024 247.91);
+  --segment: oklch(39.64% 0.01 285.93);
+}
+
+:root[data-palette="classic"] .relevance-chip[data-relevance="unrelated"] {
+  --chip-fg: var(--ink);
 }
 
 * {
@@ -165,7 +304,7 @@ a {
 .checkbox[data-indeterminate] .checkbox__control {
   border-color: var(--accent);
   background: var(--accent);
-  color: var(--paper-accent);
+  color: var(--accent-foreground);
 }
 
 .select__popover {
@@ -185,6 +324,51 @@ a {
 .paper-card {
   border: 1px solid var(--line);
   box-shadow: none;
+}
+
+[data-relevance="direct"] { --relevance-color: var(--direct); }
+[data-relevance="indirect"] { --relevance-color: var(--indirect); }
+[data-relevance="unrelated"] { --relevance-color: var(--unrelated); }
+
+.relevance-chip {
+  --chip-fg: var(--relevance-color);
+  --chip-bg: color-mix(in srgb, var(--relevance-color) 12%, var(--paper-accent));
+}
+
+:root:not([data-palette="classic"]):not([data-palette="heroui"]) .relevance-chip[data-relevance="direct"] {
+  --chip-bg: var(--ink);
+  --chip-fg: var(--paper-accent);
+  font-weight: 600;
+}
+
+:root:not([data-palette="classic"]):not([data-palette="heroui"]) .relevance-chip[data-relevance="indirect"] {
+  --chip-bg: color-mix(in srgb, var(--ink) 10%, var(--paper-accent));
+  --chip-fg: var(--body);
+}
+
+:root:not([data-palette="classic"]):not([data-palette="heroui"]) .relevance-chip[data-relevance="unrelated"] {
+  --chip-bg: transparent;
+  --chip-fg: var(--muted);
+  border: 1px solid var(--line);
+}
+
+.relevance-filter {
+  --button-fg: var(--relevance-color);
+  --button-bg-hover: color-mix(in srgb, var(--relevance-color) 10%, var(--paper-accent));
+  --button-bg-pressed: var(--button-bg-hover);
+}
+
+:root:not([data-palette="classic"]):not([data-palette="heroui"]) .relevance-filter[aria-pressed="true"] {
+  --button-bg: var(--ink);
+  --button-fg: var(--paper-accent);
+  --button-bg-hover: color-mix(in srgb, var(--ink) 85%, var(--paper-accent));
+  --button-bg-pressed: var(--button-bg-hover);
+  border: 1px solid var(--ink);
+}
+
+.relevance-filter[aria-pressed="true"] {
+  --button-bg: color-mix(in srgb, var(--relevance-color) 12%, var(--paper-accent));
+  border: 1px solid color-mix(in srgb, var(--relevance-color) 35%, var(--paper-accent));
 }
 
 .paper-card:hover {

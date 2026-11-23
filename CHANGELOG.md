@@ -10,6 +10,10 @@ Changes since `0.7.2`:
 
 ### Changed
 
+- Web UI now uses a black, white, and gray theme in light and dark modes. Direct, Indirect, and Unrelated use solid, soft, and outlined labels; status messages retain semantic colors.
+- Settings → App now offers Black (default), Green, and Blue color themes. The selection persists in the browser independently of light/dark mode; Blue uses the HeroUI default palette with blue Direct, violet Indirect, and neutral gray Unrelated labels.
+- FeedMeDaily's original folded-paper and RSS logo now uses black and white, shared by the Web header, favicon, README, tray, and packaged app icons.
+- Windows desktop and Start menu shortcuts now explicitly use the app icon, as does the uninstall entry, instead of inheriting the tray executable's generic icon.
 - Protected feeds now first reuse their WebView2 session in the background without opening a window. A persistent challenge or stalled capture reveals the verification window automatically; explicitly reopening it still shows it immediately.
 
 ## 0.7.2 (2026-11-01)

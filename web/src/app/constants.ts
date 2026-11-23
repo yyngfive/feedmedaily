@@ -26,27 +26,6 @@ export const relevanceLabel: Record<Relevance, string> = {
   unrelated: "Unrelated",
 };
 
-export const relevanceTone: Record<
-  Relevance,
-  {chip: "success" | "warning" | "default"; ring: string; text: string}
-> = {
-  direct: {
-    chip: "success",
-    ring: "border-l-[var(--direct)]",
-    text: "text-[var(--direct)]",
-  },
-  indirect: {
-    chip: "warning",
-    ring: "border-l-[var(--indirect)]",
-    text: "text-[var(--indirect)]",
-  },
-  unrelated: {
-    chip: "default",
-    ring: "border-l-[var(--unrelated)]",
-    text: "text-[var(--unrelated)]",
-  },
-};
-
 export const dateFilterOptions = [
   {value: "all", label: "All dates"},
   {value: "today", label: "Today"},

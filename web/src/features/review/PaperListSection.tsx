@@ -93,6 +93,9 @@ export function PaperListSection({
             {relevanceTabs.map((tab) => (
               <Button
                 key={tab.id}
+                className={tab.id === "all" ? undefined : "relevance-filter"}
+                data-relevance={tab.id}
+                aria-pressed={relevance === tab.id}
                 size="sm"
                 variant={
                   relevance === tab.id

@@ -2,7 +2,7 @@ import {journalDisplay} from "./journalAliases";
 import {Card, Chip} from "@heroui/react";
 import React from "react";
 
-import {relevanceLabel, relevanceTone} from "../../app/constants";
+import {relevanceLabel} from "../../app/constants";
 import {authorsLine, feedbackLabel, paperDate, paperTopicID, paperTopicState, topicLabelFor} from "../../app/utils";
 import {TOPIC_NONE} from "../../shared/types";
 import type {Paper, ReportTopics} from "../../shared/types";
@@ -20,7 +20,6 @@ export function PaperCard({
   paper: Paper;
   topics: ReportTopics | null | undefined;
 }) {
-  const tone = relevanceTone[paper.classification.relevance];
   const feedbackText = feedbackLabel(paper);
   // 主题 chip：有主题判定的 related 论文一定显示——真实主题显示 label，
   // 哨兵 none 与孤儿 id（注册表已不含该 id）统一显示“未归类”，与侧栏
@@ -75,7 +74,7 @@ export function PaperCard({
             <span className="order-last text-xs text-muted" title="Classification confidence">
               {Math.round(paper.classification.confidence * 100)}%
             </span>
-            <Chip color={tone.chip} size="sm" variant="soft">
+            <Chip className="relevance-chip" data-relevance={paper.classification.relevance} color="default" size="sm" variant="soft">
               {relevanceLabel[paper.classification.relevance]}
             </Chip>
             {topicChipText ? (
