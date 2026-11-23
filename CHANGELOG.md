@@ -15,6 +15,7 @@ Changes since `0.7.2`:
 - FeedMeDaily's original folded-paper and RSS logo now uses black and white, shared by the Web header, favicon, README, tray, and packaged app icons.
 - Windows desktop and Start menu shortcuts now explicitly use the app icon, as does the uninstall entry, instead of inheriting the tray executable's generic icon.
 - Protected feeds now first reuse their WebView2 session in the background without opening a window. A persistent challenge or stalled capture reveals the verification window automatically; explicitly reopening it still shows it immediately.
+- Opening or refreshing a large reading library takes less time to retrieve the latest classifications and library update timestamp.
 
 ## 0.7.2 (2026-11-01)
 
