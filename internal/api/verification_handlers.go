@@ -35,6 +35,7 @@ func (s *Server) handleFeedVerificationStart(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	terminateVerifierProcess(serverSettings, pending.ID)
+	pending.ShowWindow.Store(true)
 	if err := startVerificationFlowFunc(serverSettings, pending); err != nil {
 		logJobEvent(serverSettings.LogsDir, &jobInfo{ID: pending.JobID}, "warning", "verification_start_failed", "pipeline.feeds.verification_required", "", err.Error(), map[string]any{
 			"verification_id":       pending.ID,

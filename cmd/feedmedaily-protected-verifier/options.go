@@ -15,6 +15,7 @@ type cliOptions struct {
 	LogsDir          string
 	AppVersion       string
 	FeedURLs         []string
+	ShowWindow       bool
 }
 
 type repeatedStrings []string
@@ -42,6 +43,7 @@ func parseOptions(args []string) (cliOptions, error) {
 	fs.StringVar(&opts.UserDataDir, "user-data-dir", "", "persistent WebView2 profile directory")
 	fs.StringVar(&opts.LogsDir, "logs-dir", "", "FeedMeDaily logs directory")
 	fs.StringVar(&opts.AppVersion, "app-version", "", "FeedMeDaily app version")
+	fs.BoolVar(&opts.ShowWindow, "show-window", false, "show the verification window immediately for an explicit user request")
 	fs.Var(&feeds, "feed-url", "protected feed URL; may be repeated")
 	if err := fs.Parse(args); err != nil {
 		return cliOptions{}, err

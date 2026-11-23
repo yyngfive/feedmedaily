@@ -7,6 +7,7 @@ import (
 	neturl "net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yyngfive/scirssagent/internal/config"
@@ -33,6 +34,7 @@ type pendingVerification struct {
 	Delivered        bool
 	CallbackReceived bool
 	CallbackResult   verificationResult
+	ShowWindow       atomic.Bool
 }
 
 type verificationResult struct {
@@ -181,7 +183,7 @@ func launchVerificationAwareSyncJob(settings config.Settings, run func(context.C
 				})
 			},
 			OnVerificationStarted: func(pending *pendingVerification) {
-				logJobEvent(settings.LogsDir, &job, "info", "verification_started", "pipeline.feeds.verification_required", "Opened the feed verification window.", "", map[string]any{
+				logJobEvent(settings.LogsDir, &job, "info", "verification_started", "pipeline.feeds.verification_required", "Started protected-feed recovery in the browser session.", "", map[string]any{
 					"verification_id":       pending.ID,
 					"verification_feed_url": pending.FeedURL,
 					"verification_journal":  pending.Journal,

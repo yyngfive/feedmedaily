@@ -69,10 +69,11 @@ The API service reuses long-lived SQLite stores across requests instead of reope
 Cloudflare-protected or challenge-gated feeds use a Windows-first verification assist flow:
 
 - a fetch job can move to `waiting_for_user` when the backend detects a challenge page or a Cloudflare-style `403`
-- the UI opens a dedicated native WebView2 verifier helper with a persistent host-scoped profile under `data/verification-profiles/<host>`
+- the backend starts a dedicated native WebView2 verifier helper with a persistent host-scoped profile under `data/verification-profiles/<host>`; its normal, sized host window initially stays hidden while the browser continues navigating and capturing XML
 - protected-feed requests are grouped by `verification_host`, so one verifier session can walk multiple feeds on the same host without reopening a fresh challenge flow for each feed
 - once the protected page resolves to RSS/Atom/RDF content, the verifier POSTs the captured XML back to `/api/feeds/verification/callback`
-- if the native helper cannot capture XML quickly, it posts a `needs_user` callback so the admin UI stays in explicit verification mode instead of appearing stuck on the last fetch item
+- if a challenge persists for 8 seconds, or a feed has not produced XML after 30 seconds, the helper restores and foregrounds its window before posting `needs_user`; both timers are scoped to the current feed and cancelled when moving on, so later feeds retain the same fallback
+- an explicit Reopen Verification Window request passes `--show-window`, bypassing quiet recovery and displaying the same host profile immediately; background recovery does not use process-launch flags that could prevent later window display
 - the backend judges a verifier window that exits early by its delivery state, not by how fast it returned: a warm `verification-profiles` host profile finishes the capture in ~500 ms without human input, and that fast exit is a success as long as the callback delivered XML; captured XML is kept even when the verification path also reports a warning, so a protected feed cannot silently lose its window of papers
 - the backend resumes the paused fetch loop by injecting that XML into the normal Go feed parser without restarting already completed feeds
 - if the verifier exits without captured XML, the job stays in `waiting_for_user` and the admin panel can switch that same verification into a system-browser fallback via `/api/feeds/verification/browser`

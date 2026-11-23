@@ -8,6 +8,10 @@ The latest released version is `0.7.2`. The next planned release is `0.7.3`, so 
 
 Changes since `0.7.2`:
 
+### Changed
+
+- Protected feeds now first reuse their WebView2 session in the background without opening a window. A persistent challenge or stalled capture reveals the verification window automatically; explicitly reopening it still shows it immediately.
+
 ## 0.7.2 (2026-11-01)
 
 Changes since `0.7.1`:
