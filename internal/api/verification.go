@@ -35,6 +35,13 @@ type pendingVerification struct {
 	CallbackReceived bool
 	CallbackResult   verificationResult
 	ShowWindow       atomic.Bool
+	// ProxyMode is the connection path of the running verifier helper; ProxyFallbacks counts the
+	// automatic hand-offs between the system proxy and a direct connection, and ConnectionEvents
+	// numbers the connection reports so only the latest one describes the job.
+	ProxyMode        string
+	ProxyFallbacks   int
+	ConnectionEvents int
+	ConnectionError  string
 }
 
 type verificationResult struct {
@@ -180,6 +187,7 @@ func launchVerificationAwareSyncJob(settings config.Settings, run func(context.C
 					current.VerificationHost = ""
 					current.VerificationMethod = ""
 					current.VerificationSessionState = ""
+					current.VerificationConnectionError = ""
 				})
 			},
 			OnVerificationStarted: func(pending *pendingVerification) {
@@ -222,6 +230,7 @@ func launchVerificationAwareSyncJob(settings config.Settings, run func(context.C
 					current.VerificationHost = ""
 					current.VerificationMethod = ""
 					current.VerificationSessionState = ""
+					current.VerificationConnectionError = ""
 				})
 			},
 			OnVerificationResumed: func(_ *pendingVerification) {
@@ -238,6 +247,7 @@ func launchVerificationAwareSyncJob(settings config.Settings, run func(context.C
 					current.VerificationHost = ""
 					current.VerificationMethod = ""
 					current.VerificationSessionState = ""
+					current.VerificationConnectionError = ""
 				})
 			},
 		})
@@ -270,6 +280,7 @@ func launchVerificationAwareSyncJob(settings config.Settings, run func(context.C
 				current.VerificationHost = ""
 				current.VerificationMethod = ""
 				current.VerificationSessionState = ""
+				current.VerificationConnectionError = ""
 			})
 			if !completed {
 				finishCancelledSyncJob(settings, &job, result, usage)

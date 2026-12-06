@@ -41,12 +41,13 @@ var (
 )
 
 type Store struct {
-	db                    *sql.DB
-	paperColumns          map[string]bool
-	classificationColumns map[string]bool
-	feedbackColumns       map[string]bool
-	proposalColumns       map[string]bool
-	zoteroColumns         map[string]bool
+	db                           *sql.DB
+	paperColumns                 map[string]bool
+	classificationColumns        map[string]bool
+	hasLatestClassificationIndex bool
+	feedbackColumns              map[string]bool
+	proposalColumns              map[string]bool
+	zoteroColumns                map[string]bool
 }
 
 type storePoolRole int
@@ -268,6 +269,13 @@ func buildStore(db *sql.DB) (*Store, error) {
 	if store.classificationColumns, err = loadColumns(db, "classifications"); err != nil {
 		_ = db.Close()
 		return nil, err
+	}
+	if err = db.QueryRow(`SELECT EXISTS (
+		SELECT 1 FROM sqlite_schema
+		WHERE type = 'index' AND tbl_name = 'classifications' AND name = 'idx_classifications_paper_id_classified_at'
+	)`).Scan(&store.hasLatestClassificationIndex); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("inspect latest classification index: %w", err)
 	}
 	if store.feedbackColumns, err = loadColumns(db, "feedback"); err != nil {
 		_ = db.Close()

@@ -158,7 +158,17 @@ func OpenOrCreate(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return buildStore(db)
+	store, err := buildStore(db)
+	if err != nil {
+		return nil, err
+	}
+	if store.paperColumns["last_checked_at"] {
+		if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_papers_last_checked_at ON papers(last_checked_at)`); err != nil {
+			_ = store.Close()
+			return nil, fmt.Errorf("index latest paper check time: %w", err)
+		}
+	}
+	return store, nil
 }
 
 func ensureMutableSchema(db *sql.DB) error {

@@ -15,6 +15,12 @@ Changes since `0.7.2`:
 - FeedMeDaily's original folded-paper and RSS logo now uses black and white, shared by the Web header, favicon, README, tray, and packaged app icons.
 - Windows desktop and Start menu shortcuts now explicitly use the app icon, as does the uninstall entry, instead of inheriting the tray executable's generic icon.
 - Protected feeds now first reuse their WebView2 session in the background without opening a window. A persistent challenge or stalled capture reveals the verification window automatically; explicitly reopening it still shows it immediately.
+- Opening or refreshing a large reading library takes less time to retrieve the latest classifications and library update timestamp.
+
+### Fixed
+
+- Protected-feed verification now recognizes when the verification window cannot connect to a publisher, for example because the system proxy cannot reach it, and automatically retries with a direct connection using a separate browser profile for that path. The verification log records the WebView2 error status, and Dashboard reports the connection problem instead of waiting for a Cloudflare check that never appears.
+- The verification window now closes on its own after a Cloudflare check completes. The verifier no longer restarts a navigation that the check is already reloading, reads the feed from the page when the response body is unavailable, and no longer mistakes a response the browser cannot display for a connection problem.
 
 ## 0.7.2 (2026-11-01)
 

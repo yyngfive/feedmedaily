@@ -71,6 +71,23 @@ func (s *Store) listReportPapers() ([]ReportPaper, error) {
 }
 
 func (s *Store) reportPapersQuery() string {
+	classificationCTE := `latest_classifications AS (
+		SELECT paper_id, id,
+			ROW_NUMBER() OVER (PARTITION BY paper_id ORDER BY classified_at DESC, id DESC) AS rn
+		FROM classifications
+	),`
+	classificationJoin := `JOIN latest_classifications latest ON latest.paper_id = p.id AND latest.rn = 1
+		JOIN classifications lc ON lc.id = latest.id`
+	if s.hasLatestClassificationIndex {
+		// Keep the paper index as the outer scan so SQLite can emit report rows in order.
+		classificationCTE = ""
+		classificationJoin = `CROSS JOIN classifications lc ON lc.id = (
+			SELECT id FROM classifications
+			WHERE paper_id = p.id
+			ORDER BY classified_at DESC, id DESC
+			LIMIT 1
+		)`
+	}
 	latestFeedbackCTE := `
 	latest_feedback AS (
 		SELECT NULL AS paper_id, NULL AS corrected_relevance, NULL AS corrected_topic, NULL AS note,
@@ -121,35 +138,27 @@ func (s *Store) reportPapersQuery() string {
 	}
 
 	return fmt.Sprintf(`
-		WITH latest_classifications AS (
-			SELECT paper_id, relevance, confidence, reason, topic_tags_json,
-				%s AS recommended_action, model, %s AS translated_title_zh,
-				ROW_NUMBER() OVER (
-					PARTITION BY paper_id
-					ORDER BY classified_at DESC, id DESC
-				) AS rn
-			FROM classifications
-		),
-		%s,
-		%s
+		WITH %s %s, %s
 		SELECT
 			p.id, p.source_url, p.feed_title, p.title, p.url, p.doi, p.journal, p.authors_json, p.abstract,
 			%s AS abstract_source, p.published_date, p.first_seen_at, %s AS read_at, p.raw_json,
-			lc.relevance, lc.confidence, lc.reason, lc.topic_tags_json, lc.recommended_action, lc.model, lc.translated_title_zh,
+			lc.relevance, lc.confidence, lc.reason, lc.topic_tags_json, %s, lc.model, %s,
 			lf.corrected_relevance, lf.corrected_topic, lf.note, lf.created_at, lf.state, lf.used_in_prompt,
 			lz.state, lz.item_key, lz.error_message, lz.attempted_at, lz.saved_at
 		FROM papers p
-		JOIN latest_classifications lc ON lc.paper_id = p.id AND lc.rn = 1
+		%s
 		LEFT JOIN latest_feedback lf ON lf.paper_id = p.id AND lf.rn = 1
 		LEFT JOIN latest_zotero lz ON lz.paper_id = p.id AND lz.rn = 1
 		ORDER BY p.first_seen_at DESC
 	`,
-		s.columnExpr(s.classificationColumns, "recommended_action", quote("scan")),
-		s.columnExpr(s.classificationColumns, "translated_title_zh", "NULL"),
+		classificationCTE,
 		latestFeedbackCTE,
 		latestZoteroCTE,
 		s.columnExpr(s.paperColumns, "abstract_source", quote(abstractSourceNone)),
 		s.columnExpr(s.paperColumns, "read_at", "NULL"),
+		s.columnExpr(s.classificationColumns, "recommended_action", quote("scan")),
+		s.columnExpr(s.classificationColumns, "translated_title_zh", "NULL"),
+		classificationJoin,
 	)
 }
 

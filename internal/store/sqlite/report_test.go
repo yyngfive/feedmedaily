@@ -3,6 +3,7 @@ package sqlite
 import (
 	_ "modernc.org/sqlite"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -269,7 +270,9 @@ INSERT INTO classifications (
   id, paper_id, relevance, confidence, reason, topic_tags_json, recommended_action, model, translated_title_zh, classified_at
 ) VALUES
   (1, 1, 'indirect', 0.5, 'Older classification', '["old"]', 'scan', 'test-model', NULL, '2026-05-16T02:00:00Z'),
-  (2, 1, 'direct', 0.9, 'Latest classification', '["new"]', 'read', 'test-model', '新标题', '2026-05-16T02:30:00Z');
+  (2, 1, 'unrelated', 0.7, 'Same timestamp, older row', '[]', 'scan', 'test-model', NULL, '2026-05-16T02:30:00Z'),
+  (3, 1, 'direct', 0.9, 'Latest classification', '["new"]', 'read', 'test-model', '新标题', '2026-05-16T02:30:00Z'),
+  (4, 1, 'indirect', 0.5, 'Newer row, older timestamp', '["old"]', 'scan', 'test-model', NULL, '2026-05-16T02:15:00Z');
 INSERT INTO feedback (
   id, paper_id, original_relevance, corrected_relevance, note, state, used_in_prompt, created_at
 ) VALUES
@@ -312,6 +315,24 @@ INSERT INTO zotero_saves (
 	}
 	if paper.FeedbackStatus.CorrectedTopic != nil {
 		t.Fatalf("expected nil corrected topic for legacy feedback schema: %#v", paper.FeedbackStatus)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	indexed, err := OpenOrCreate(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer indexed.Close()
+	if !indexed.hasLatestClassificationIndex {
+		t.Fatal("expected the migrated database to use the latest-classification index")
+	}
+	indexedReport, err := indexed.BuildLatestReport(report.GeneratedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(indexedReport, report) {
+		t.Fatalf("indexed report differs from the legacy report:\nindexed: %#v\nlegacy: %#v", indexedReport, report)
 	}
 }
 

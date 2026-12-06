@@ -223,6 +223,12 @@ Linux 当前不提供托盘程序。定时同步推荐用 cron 调用 helper：
 3. 失败时支持系统浏览器 fallback 和手动粘贴 RSS XML。
 4. 后端 API 在 `/api/feeds/verification/*`。
 5. 日志关注 `logs/protected-verifier/` 和 job 日志。
+6. 验证窗口默认跟随系统代理。导航以连接类错误失败、且本次导航没有收到主机的任何响应时，验证器上报 `network_error`，后端在系统代理与直连之间自动交接（每次验证最多两次，直连使用独立的 `<host>-direct` profile）。交接中被终止的旧窗口可能在 900ms 启动宽限期内退出，这不算启动失败。
+7. 验证器必须带 `native_webview2loader` 标签构建（源码模式构建与 `tools/build_go_tray.ps1` 均已带）。go-webview2 自带的纯 Go loader 会丢弃浏览器参数，缺少该标签时 `--proxy-mode direct` 会拒绝启动。
+8. 排查 `navigation failed` 时先看验证器日志里的 `web_error_status`，再用 curl 对比经代理与直连（`curl -x <代理地址>` 与 `curl --noproxy '*'`）。代理路径失败而直连有 HTTP 响应，说明是代理问题而不是 Cloudflare。代理可能时好时坏，curl 要多试几次。
+9. `connection_aborted` 不等于网络故障：主机已经应答后导航被丢弃，WebView2 也报它（例如 Chromium 不渲染的 `application/rdf+xml`，会直接丢弃导航）。所以只有本次导航完全没收到响应才算连接问题。
+10. Cloudflare 挑战页通过后会自己重载，WebView2 把被替换的旧导航报成失败（`web_error_status` 可能是 `unknown` 或 `connection_aborted`）。验证器记为 `navigation replaced by challenge reload`，既不重试也不换路径：重试会取消正在进行的新导航，而那次取消又会被报成连接失败。
+11. 页面已经显示 XML 但响应体读不到时（日志有 `response body unavailable`），验证器在导航完成后从页面读回 XML，日志为 `document xml`。Chromium 把 `application/rss+xml` 当纯文本显示，只有 `application/xml`、`text/xml` 才走 XML viewer，这两条读取路径都要保留。
 
 ### 改打包或发布
 

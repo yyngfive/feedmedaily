@@ -1061,6 +1061,13 @@ LLM job 在完成或失败后包含可选 `llm_usage`：请求数、三类 token
 }
 ```
 
+`status` 取值：
+
+- `success`：已抓到 XML，`captured_feeds` 携带各 feed 的原始 XML。
+- `needs_user`：挑战持续或抓取停滞，需要人工在验证窗口完成验证。
+- `network_error`：验证窗口在当前连接路径上无法连接订阅主机（代理或网络问题，而非 Cloudflare 验证）。仅当本次导航没有收到主机的任何响应时上报；主机已应答后导航被丢弃（例如 Cloudflare 挑战页重载、浏览器不渲染的响应类型）不算连接问题。可附带 `web_error_status`、`web_error_status_label`、`proxy_mode`（`system` 或 `direct`）和可读的 `error`。后端在系统代理与直连之间自动交接（每次验证最多两次），该状态不改变 `verification_session_state`。
+- `aborted` / `failed`：窗口被关闭或启动失败。
+
 成功响应：ack payload，至少包含 `ok` 和 verification 信息。
 
 常见错误：

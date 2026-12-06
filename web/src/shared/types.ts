@@ -394,6 +394,7 @@ export type JobInfo = {
   verification_host?: string | null;
   verification_method?: "native_webview2" | "browser_manual" | null;
   verification_session_state?: "verified" | "needs_reverify" | null;
+  verification_connection_error?: string | null;
   log_path?: string | null;
   warning_count?: number;
   result?: Record<string, unknown> | null;

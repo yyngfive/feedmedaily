@@ -13,10 +13,20 @@ import (
 	"time"
 
 	"github.com/yyngfive/scirssagent/internal/config"
+	"github.com/yyngfive/scirssagent/internal/feeds"
 	appruntime "github.com/yyngfive/scirssagent/internal/runtime"
 )
 
 const protectedFeedVerificationBinaryName = "FeedMeDailyProtectedVerifier.exe"
+
+const (
+	verifierProxyModeSystem = "system"
+	verifierProxyModeDirect = "direct"
+
+	// maxVerifierProxyFallbacks bounds the automatic hand-offs between the system proxy and a
+	// direct connection for one verification request.
+	maxVerifierProxyFallbacks = 2
+)
 
 type verifierProcess struct {
 	VerificationID string
@@ -61,6 +71,16 @@ func startVerificationWindowFlow(settings config.Settings, pending *pendingVerif
 		callbackURL = pending.CallbackURL
 	}
 	version := appruntime.PackageVersion(settings.RootDir)
+	proxyMode := pendingVerifierProxyMode(pending)
+	userDataDir, err := verificationUserDataDir(settings, pending.FeedURL, proxyMode)
+	if err != nil {
+		return err
+	}
+	commandArgs := verifierCommandArgs(settings, pending, callbackURL, version, userDataDir, proxyMode)
+	return startVerifierProcess(settings, pending, binaryPath, commandArgs, userDataDir, "Started the protected-feed verifier process.")
+}
+
+func verifierCommandArgs(settings config.Settings, pending *pendingVerification, callbackURL string, version string, userDataDir string, proxyMode string) []string {
 	commandArgs := []string{
 		"--verification-id", pending.ID,
 		"--job-id", pending.JobID,
@@ -68,22 +88,149 @@ func startVerificationWindowFlow(settings config.Settings, pending *pendingVerif
 		"--callback-url", callbackURL,
 		"--logs-dir", settings.LogsDir,
 		"--app-version", version,
+		"--proxy-mode", proxyMode,
+		"--user-data-dir", userDataDir,
 	}
-	userDataDir, err := verificationUserDataDir(settings, pending.FeedURL)
-	if err != nil {
-		return err
-	}
-	commandArgs = append(commandArgs, "--user-data-dir", userDataDir)
 	if pending.ShowWindow.Load() {
 		commandArgs = append(commandArgs, "--show-window")
 	}
 	for _, feedURL := range pending.FeedURLs {
 		commandArgs = append(commandArgs, "--feed-url", feedURL)
 	}
-	return startVerifierProcess(settings, pending, binaryPath, commandArgs, userDataDir, "Started the protected-feed verifier process.")
+	return commandArgs
+}
+
+// handleVerificationConnectionFailure reacts to a helper that could not reach the feed host over
+// its current connection path. While fallbacks remain the helper is relaunched on the other path;
+// afterwards its window keeps retrying and the job explains the connection problem instead of
+// asking for a Cloudflare check that never appears.
+func handleVerificationConnectionFailure(settings config.Settings, pending *pendingVerification, payload verificationCallbackPayload) verificationCallbackAck {
+	reason := strings.TrimSpace(payload.Error)
+	if reason == "" {
+		reason = "network error"
+	}
+	logData := map[string]any{
+		"verification_id":                     pending.ID,
+		"verification_feed_url":               pending.FeedURL,
+		"verification_journal":                pending.Journal,
+		"verification_host":                   pending.Host,
+		"verification_proxy_mode":             payload.ProxyMode,
+		"verification_web_error_status":       payload.WebErrorStatus,
+		"verification_web_error_status_label": payload.WebErrorStatusLabel,
+	}
+	// 只有最新一次连接报告能描述 job 的当前状态：更早的处理可能还阻塞在继任者的启动宽限期里，
+	// 下一次报告就已经到达并接管了 job。
+	event := nextPendingConnectionEvent(pending)
+	logJobEvent(settings.LogsDir, &jobInfo{ID: pending.JobID}, "warning", "verification_network_error", "pipeline.feeds.verification_required", "", fmt.Sprintf("the verification window could not connect (%s)", reason), logData)
+	recordVerificationConnectionError(pending, reason)
+	message := fmt.Sprintf("The verification window could not reach %s (%s). Check the proxy or network, reopen the window, or paste the RSS XML.", pending.Host, reason)
+	if proxyMode := claimVerifierProxyFallback(pending); proxyMode != "" {
+		terminateVerifierProcess(settings, pending.ID)
+		if err := startVerificationFlowFunc(settings, pending); err != nil {
+			logJobEvent(settings.LogsDir, &jobInfo{ID: pending.JobID}, "warning", "verification_start_failed", "pipeline.feeds.verification_required", "", err.Error(), logData)
+		} else {
+			message = fmt.Sprintf("The verification window could not reach %s (%s). Retrying with %s.", pending.Host, reason, verifierProxyPathName(proxyMode))
+			logData["verification_proxy_mode"] = proxyMode
+			logJobEvent(settings.LogsDir, &jobInfo{ID: pending.JobID}, "info", "verification_proxy_switched", "pipeline.feeds.verification_required", message, "", logData)
+		}
+	}
+	if pendingConnectionEvent(pending) != event {
+		return verificationCallbackAck{
+			OK:             true,
+			VerificationID: pending.ID,
+			Acknowledged:   true,
+			CloseWindow:    false,
+		}
+	}
+	connectionError := pendingConnectionError(pending)
+	updateJob(pending.JobID, func(current *jobInfo) {
+		current.Status = "waiting_for_user"
+		current.MessageKey = "pipeline.feeds.verification_required"
+		current.Message = message
+		current.VerificationRequired = true
+		current.VerificationTarget = pending.Target
+		current.VerificationFeedURL = feeds.SafeFeedURL(pending.FeedURL)
+		current.VerificationJournal = pending.Journal
+		current.VerificationHost = pending.Host
+		current.VerificationMethod = pending.Method
+		current.VerificationSessionState = pending.SessionState
+		current.VerificationConnectionError = connectionError
+	})
+	return verificationCallbackAck{
+		OK:             true,
+		VerificationID: pending.ID,
+		Acknowledged:   true,
+		CloseWindow:    false,
+	}
+}
+
+func verifierProxyPathName(proxyMode string) string {
+	if proxyMode == verifierProxyModeDirect {
+		return "a direct connection"
+	}
+	return "the system proxy"
+}
+
+func pendingVerifierProxyMode(pending *pendingVerification) string {
+	apiVerifications.mu.Lock()
+	defer apiVerifications.mu.Unlock()
+	if strings.TrimSpace(pending.ProxyMode) == verifierProxyModeDirect {
+		return verifierProxyModeDirect
+	}
+	return verifierProxyModeSystem
+}
+
+// claimVerifierProxyFallback moves the pending verification to its other connection path and
+// returns that path, or an empty string once the automatic hand-offs are used up.
+func claimVerifierProxyFallback(pending *pendingVerification) string {
+	apiVerifications.mu.Lock()
+	defer apiVerifications.mu.Unlock()
+	if pending.ProxyFallbacks >= maxVerifierProxyFallbacks {
+		return ""
+	}
+	pending.ProxyFallbacks++
+	if strings.TrimSpace(pending.ProxyMode) == verifierProxyModeDirect {
+		pending.ProxyMode = verifierProxyModeSystem
+	} else {
+		pending.ProxyMode = verifierProxyModeDirect
+	}
+	return pending.ProxyMode
+}
+
+func pendingProxyFallbacks(pending *pendingVerification) int {
+	apiVerifications.mu.Lock()
+	defer apiVerifications.mu.Unlock()
+	return pending.ProxyFallbacks
+}
+
+func nextPendingConnectionEvent(pending *pendingVerification) int {
+	apiVerifications.mu.Lock()
+	defer apiVerifications.mu.Unlock()
+	pending.ConnectionEvents++
+	return pending.ConnectionEvents
+}
+
+func pendingConnectionEvent(pending *pendingVerification) int {
+	apiVerifications.mu.Lock()
+	defer apiVerifications.mu.Unlock()
+	return pending.ConnectionEvents
+}
+
+func recordVerificationConnectionError(pending *pendingVerification, reason string) {
+	apiVerifications.mu.Lock()
+	defer apiVerifications.mu.Unlock()
+	pending.ConnectionError = reason
+}
+
+func pendingConnectionError(pending *pendingVerification) string {
+	apiVerifications.mu.Lock()
+	defer apiVerifications.mu.Unlock()
+	return pending.ConnectionError
 }
 
 func startVerifierProcess(settings config.Settings, pending *pendingVerification, binaryPath string, commandArgs []string, userDataDir string, message string) error {
+	// 代理路径交接会先递增回退计数再终止这个 helper，据此区分"被主动替换"和"启动失败"。
+	generation := pendingProxyFallbacks(pending)
 	cmd := newVerifierCommand(binaryPath, commandArgs)
 
 	var stderr bytes.Buffer
@@ -137,18 +284,29 @@ func startVerifierProcess(settings config.Settings, pending *pendingVerification
 	select {
 	case err := <-done:
 		exitCode := verifierExitCode(cmd, err)
-		markVerifierProcessExited(pending.ID, exitCode, err)
-		logVerificationProcessExit(settings, pending, process, exitCode, err, stderr.String())
-		return verifierStartFailure(pending.ID, exitCode, err)
+		replaced := pendingProxyFallbacks(pending) != generation
+		markVerifierProcessObjectExited(process, exitCode, err)
+		logVerificationProcessExit(settings, pending, process, exitCode, err, stderr.String(), replaced)
+		return verifierEarlyExitFailure(pending, generation, exitCode, err)
 	case <-time.After(verifierStartupGracePeriod):
 		go func() {
 			err := <-done
 			exitCode := verifierExitCode(cmd, err)
-			markVerifierProcessExited(pending.ID, exitCode, err)
-			logVerificationProcessExit(settings, pending, process, exitCode, err, stderr.String())
+			replaced := pendingProxyFallbacks(pending) != generation
+			markVerifierProcessObjectExited(process, exitCode, err)
+			logVerificationProcessExit(settings, pending, process, exitCode, err, stderr.String(), replaced)
 		}()
 		return nil
 	}
+}
+
+// verifierEarlyExitFailure 判断宽限期内退出的 helper 要不要算启动失败。代理路径交接会在
+// 继任者启动期间主动终止它，这次退出不是失败，验证流程要继续等待继任者。
+func verifierEarlyExitFailure(pending *pendingVerification, generation int, exitCode int, waitErr error) error {
+	if pendingProxyFallbacks(pending) != generation {
+		return nil
+	}
+	return verifierStartFailure(pending.ID, exitCode, waitErr)
 }
 
 // verifierStartupGracePeriod 是"窗口已打开、正在等人处理"的宽限期，超过它仍在
@@ -215,8 +373,14 @@ func verificationCallbackHost(host string) string {
 	return clean
 }
 
-func verificationUserDataDir(settings config.Settings, feedURL string) (string, error) {
+// verificationUserDataDir returns the persistent profile for a feed host. A direct connection gets
+// its own profile: WebView2 processes that share a user data folder share one browser process, so
+// the fallback must not attach to the system-proxy browser that is still shutting down.
+func verificationUserDataDir(settings config.Settings, feedURL string, proxyMode string) (string, error) {
 	host := verificationProfileHost(feedURL)
+	if strings.TrimSpace(proxyMode) == verifierProxyModeDirect {
+		host += "-direct"
+	}
 	userDataDir := filepath.Join(settings.DataDir, "verification-profiles", host)
 	if err := os.MkdirAll(userDataDir, 0o755); err != nil {
 		return "", fmt.Errorf("create verification browser profile dir: %w", err)
@@ -254,9 +418,11 @@ func ensureProtectedFeedVerificationBinary(root string) (string, error) {
 }
 
 func protectedFeedVerificationBuildArgs(binaryPath string, version string) []string {
+	// The native WebView2Loader is what delivers --proxy-mode direct to the browser process;
+	// the pure-Go loader in go-webview2 drops additional browser arguments.
 	return []string{
 		"build",
-		"-tags", "production",
+		"-tags", "production native_webview2loader",
 		"-ldflags", fmt.Sprintf("-H=windowsgui -X github.com/yyngfive/scirssagent/internal/runtime.buildVersion=%s", version),
 		"-o", binaryPath,
 		".\\cmd\\feedmedaily-protected-verifier",
@@ -331,9 +497,19 @@ func finishVerifierProcessStart(process *verifierProcess) {
 	}
 	verifierProcesses.mu.Lock()
 	defer verifierProcesses.mu.Unlock()
-	clone := *process
-	clone.Command = append([]string(nil), process.Command...)
-	verifierProcesses.items[process.VerificationID] = &clone
+	// 登记对象本身：交接期间同一个验证 ID 先后对应两个 helper，退出必须记在实际退出的那个上。
+	verifierProcesses.items[process.VerificationID] = process
+}
+
+// markVerifierProcessObjectExited 把退出记在实际退出的 helper 上。如果它已被继任者替换，
+// 就不能按验证 ID 更新，否则会把正在运行的继任者标成已退出。
+func markVerifierProcessObjectExited(process *verifierProcess, exitCode int, err error) {
+	verifierProcesses.mu.Lock()
+	defer verifierProcesses.mu.Unlock()
+	if current, ok := verifierProcesses.items[process.VerificationID]; ok && current != process {
+		return
+	}
+	markVerifierProcessFieldsExited(process, exitCode, err)
 }
 
 func markVerifierProcessExited(verificationID string, exitCode int, err error) {
@@ -343,6 +519,10 @@ func markVerifierProcessExited(verificationID string, exitCode int, err error) {
 	if !ok {
 		return
 	}
+	markVerifierProcessFieldsExited(process, exitCode, err)
+}
+
+func markVerifierProcessFieldsExited(process *verifierProcess, exitCode int, err error) {
 	process.Exited = true
 	process.ExitCode = exitCode
 	if err != nil {
@@ -389,7 +569,7 @@ func terminateVerifierProcess(settings config.Settings, verificationID string) {
 	logJobEvent(settings.LogsDir, &jobInfo{ID: process.JobID}, "warning", "verification_process_terminated", "pipeline.feeds.verification_required", "Verifier process was still running, so FeedMeDaily cleared it before continuing.", "", logData)
 }
 
-func logVerificationProcessExit(settings config.Settings, pending *pendingVerification, process *verifierProcess, exitCode int, err error, stderr string) {
+func logVerificationProcessExit(settings config.Settings, pending *pendingVerification, process *verifierProcess, exitCode int, err error, stderr string, replaced bool) {
 	callbackReceived, delivered := verificationDeliveryState(pending.ID)
 	data := map[string]any{
 		"verification_id":        pending.ID,
@@ -400,6 +580,12 @@ func logVerificationProcessExit(settings config.Settings, pending *pendingVerifi
 		"callback_received":      callbackReceived,
 		"delivered":              delivered,
 		"elapsed_ms":             time.Since(process.StartedAt).Milliseconds(),
+	}
+	if replaced {
+		// 因连接路径交接被主动替换而退出是预期行为，不算失败。
+		data["verification_replaced"] = true
+		logJobEvent(settings.LogsDir, &jobInfo{ID: pending.JobID}, "info", "verification_process_replaced", "pipeline.feeds.verification_required", "Verifier helper was replaced to switch its connection path.", "", data)
+		return
 	}
 	// 窗口 stderr 里多是 WebView2 的信息级日志，只留作诊断，不进用户可见的错误文案。
 	if detail := truncateVerifierStderr(stderr); detail != "" {

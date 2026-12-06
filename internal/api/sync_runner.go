@@ -23,15 +23,18 @@ type verificationAwareSyncCallbacks struct {
 }
 
 type verificationCallbackPayload struct {
-	VerificationID   string                     `json:"verification_id"`
-	VerificationHost string                     `json:"verification_host,omitempty"`
-	FeedURL          string                     `json:"feed_url,omitempty"`
-	Status           string                     `json:"status"`
-	ContentType      string                     `json:"content_type"`
-	FeedXML          string                     `json:"feed_xml"`
-	CapturedFeeds    []verificationCapturedFeed `json:"captured_feeds,omitempty"`
-	SessionVerified  bool                       `json:"session_verified,omitempty"`
-	Error            string                     `json:"error"`
+	VerificationID      string                     `json:"verification_id"`
+	VerificationHost    string                     `json:"verification_host,omitempty"`
+	FeedURL             string                     `json:"feed_url,omitempty"`
+	Status              string                     `json:"status"`
+	ContentType         string                     `json:"content_type"`
+	FeedXML             string                     `json:"feed_xml"`
+	CapturedFeeds       []verificationCapturedFeed `json:"captured_feeds,omitempty"`
+	SessionVerified     bool                       `json:"session_verified,omitempty"`
+	Error               string                     `json:"error"`
+	ProxyMode           string                     `json:"proxy_mode,omitempty"`
+	WebErrorStatus      int                        `json:"web_error_status,omitempty"`
+	WebErrorStatusLabel string                     `json:"web_error_status_label,omitempty"`
 }
 
 type verificationCapturedFeed struct {
@@ -177,10 +180,16 @@ func processVerificationCallback(settings config.Settings, payload verificationC
 				return verificationCallbackAck{}, err
 			}
 		}
+		// A watchdog needs_user after a connection failure keeps describing the connection problem.
+		connectionError := pendingConnectionError(pending)
+		message := "This protected feed host still needs a manual Cloudflare approval in the verification window."
+		if connectionError != "" {
+			message = fmt.Sprintf("The verification window still cannot reach %s (%s). Check the proxy or network, reopen the window, or paste the RSS XML.", pending.Host, connectionError)
+		}
 		updateJob(pending.JobID, func(current *jobInfo) {
 			current.Status = "waiting_for_user"
 			current.MessageKey = "pipeline.feeds.verification_required"
-			current.Message = "This protected feed host still needs a manual Cloudflare approval in the verification window."
+			current.Message = message
 			current.VerificationRequired = true
 			current.VerificationTarget = pending.Target
 			current.VerificationFeedURL = feeds.SafeFeedURL(pending.FeedURL)
@@ -188,6 +197,7 @@ func processVerificationCallback(settings config.Settings, payload verificationC
 			current.VerificationHost = pending.Host
 			current.VerificationMethod = pending.Method
 			current.VerificationSessionState = verificationSessionStateNeedsReverify
+			current.VerificationConnectionError = connectionError
 		})
 		return verificationCallbackAck{
 			OK:             true,
@@ -195,6 +205,8 @@ func processVerificationCallback(settings config.Settings, payload verificationC
 			Acknowledged:   true,
 			CloseWindow:    false,
 		}, nil
+	case "network_error":
+		return handleVerificationConnectionFailure(settings, pending, payload), nil
 	case "aborted":
 		if strings.TrimSpace(payload.Error) == "" {
 			result.Warning = "the verification window was closed before RSS XML was captured"
@@ -208,7 +220,7 @@ func processVerificationCallback(settings config.Settings, payload verificationC
 			result.Warning = strings.TrimSpace(payload.Error)
 		}
 	default:
-		return verificationCallbackAck{}, fmt.Errorf("verification status must be success, failed, aborted, or needs_user.")
+		return verificationCallbackAck{}, fmt.Errorf("verification status must be success, failed, aborted, needs_user, or network_error.")
 	}
 
 	var stored bool
