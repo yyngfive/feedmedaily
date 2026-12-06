@@ -16,6 +16,7 @@ type cliOptions struct {
 	AppVersion       string
 	FeedURLs         []string
 	ShowWindow       bool
+	ProxyMode        string
 }
 
 type repeatedStrings []string
@@ -45,6 +46,7 @@ func parseOptions(args []string) (cliOptions, error) {
 	fs.StringVar(&opts.AppVersion, "app-version", "", "FeedMeDaily app version")
 	fs.BoolVar(&opts.ShowWindow, "show-window", false, "show the verification window immediately for an explicit user request")
 	fs.Var(&feeds, "feed-url", "protected feed URL; may be repeated")
+	fs.StringVar(&opts.ProxyMode, "proxy-mode", verifierProxyModeSystem, "connection path for the embedded browser: system follows the system proxy, direct bypasses it")
 	if err := fs.Parse(args); err != nil {
 		return cliOptions{}, err
 	}
@@ -55,6 +57,11 @@ func parseOptions(args []string) (cliOptions, error) {
 	opts.UserDataDir = strings.TrimSpace(opts.UserDataDir)
 	opts.LogsDir = strings.TrimSpace(opts.LogsDir)
 	opts.AppVersion = strings.TrimSpace(opts.AppVersion)
+	proxyMode, err := normalizeProxyMode(opts.ProxyMode)
+	if err != nil {
+		return cliOptions{}, err
+	}
+	opts.ProxyMode = proxyMode
 	opts.FeedURLs = uniqueStrings(feeds)
 	if opts.VerificationID == "" || opts.VerificationHost == "" || opts.CallbackURL == "" || opts.UserDataDir == "" || len(opts.FeedURLs) == 0 {
 		return cliOptions{}, fmt.Errorf("verification-id, verification-host, callback-url, user-data-dir, and at least one feed-url are required")

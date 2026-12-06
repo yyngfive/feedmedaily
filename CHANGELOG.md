@@ -17,6 +17,10 @@ Changes since `0.7.2`:
 - Protected feeds now first reuse their WebView2 session in the background without opening a window. A persistent challenge or stalled capture reveals the verification window automatically; explicitly reopening it still shows it immediately.
 - Opening or refreshing a large reading library takes less time to retrieve the latest classifications and library update timestamp.
 
+### Fixed
+
+- The verification window now closes on its own after a Cloudflare check completes. The verifier no longer restarts a navigation that the check is already reloading, reads the feed from the page when the response body is unavailable, and no longer mistakes a response the browser cannot display for a connection problem.
+
 ## 0.7.2 (2026-11-01)
 
 Changes since `0.7.1`:

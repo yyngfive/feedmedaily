@@ -54,7 +54,8 @@ try {
   if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
   }
-  & go build -tags production -ldflags "-H=windowsgui -X github.com/yyngfive/scirssagent/internal/runtime.buildVersion=$Version" -o $protectedVerifierOutputPath .\cmd\feedmedaily-protected-verifier
+  # native_webview2loader 让官方 WebView2Loader 把浏览器参数（如 --proxy-server=direct://）传给浏览器进程。
+  & go build -tags "production native_webview2loader" -ldflags "-H=windowsgui -X github.com/yyngfive/scirssagent/internal/runtime.buildVersion=$Version" -o $protectedVerifierOutputPath .\cmd\feedmedaily-protected-verifier
   if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
   }

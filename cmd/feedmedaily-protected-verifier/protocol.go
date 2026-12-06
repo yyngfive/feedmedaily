@@ -15,15 +15,18 @@ import (
 var callbackHTTPClient = &http.Client{Timeout: 15 * time.Second}
 
 type callbackPayload struct {
-	VerificationID   string         `json:"verification_id"`
-	VerificationHost string         `json:"verification_host"`
-	FeedURL          string         `json:"feed_url"`
-	Status           string         `json:"status"`
-	ContentType      string         `json:"content_type"`
-	FeedXML          string         `json:"feed_xml"`
-	Error            string         `json:"error"`
-	SessionVerified  bool           `json:"session_verified"`
-	CapturedFeeds    []capturedFeed `json:"captured_feeds"`
+	VerificationID      string         `json:"verification_id"`
+	VerificationHost    string         `json:"verification_host"`
+	FeedURL             string         `json:"feed_url"`
+	Status              string         `json:"status"`
+	ContentType         string         `json:"content_type"`
+	FeedXML             string         `json:"feed_xml"`
+	Error               string         `json:"error"`
+	SessionVerified     bool           `json:"session_verified"`
+	CapturedFeeds       []capturedFeed `json:"captured_feeds"`
+	WebErrorStatus      int            `json:"web_error_status,omitempty"`
+	WebErrorStatusLabel string         `json:"web_error_status_label,omitempty"`
+	ProxyMode           string         `json:"proxy_mode,omitempty"`
 }
 
 type capturedFeed struct {

@@ -21,30 +21,37 @@ const (
 	windowHeight = 920
 	statusHeight = 64
 
-	wmDestroy        = 0x0002
-	wmSize           = 0x0005
-	wmClose          = 0x0010
-	wmAppAction      = 0x8001
-	wsCaption        = 0x00C00000
-	wsSysMenu        = 0x00080000
-	wsThickFrame     = 0x00040000
-	wsMinimizeBox    = 0x00020000
-	wsMaximizeBox    = 0x00010000
-	wsVisible        = 0x10000000
-	wsChild          = 0x40000000
-	swRestore        = 9
-	colorWindow      = 5
-	cwUseDefault     = ^uintptr(0x7fffffff)
-	maxNavRetries    = 3
-	idcArrow         = 32512
-	hwndTopmost      = ^uintptr(0)
-	hwndNoTopmost    = ^uintptr(1)
-	swpNoMove        = 0x0002
-	swpNoSize        = 0x0001
-	swpShowWindow    = 0x0040
-	challengeGrace   = 8 * time.Second
-	quietFeedTimeout = 30 * time.Second
+	wmDestroy         = 0x0002
+	wmSize            = 0x0005
+	wmClose           = 0x0010
+	wmAppAction       = 0x8001
+	wsCaption         = 0x00C00000
+	wsSysMenu         = 0x00080000
+	wsThickFrame      = 0x00040000
+	wsMinimizeBox     = 0x00020000
+	wsMaximizeBox     = 0x00010000
+	wsVisible         = 0x10000000
+	wsChild           = 0x40000000
+	swRestore         = 9
+	colorWindow       = 5
+	cwUseDefault      = ^uintptr(0x7fffffff)
+	maxNavRetries     = 3
+	idcArrow          = 32512
+	hwndTopmost       = ^uintptr(0)
+	hwndNoTopmost     = ^uintptr(1)
+	swpNoMove         = 0x0002
+	swpNoSize         = 0x0001
+	swpShowWindow     = 0x0040
+	challengeGrace    = 8 * time.Second
+	quietFeedTimeout  = 30 * time.Second
+	documentReadDelay = 800 * time.Millisecond
 )
+
+// feedDocument is what feedDocumentScript reports about the page the verifier is displaying.
+type feedDocument struct {
+	URL string `json:"url"`
+	XML string `json:"xml"`
+}
 
 var (
 	user32               = windows.NewLazySystemDLL("user32.dll")
@@ -104,19 +111,27 @@ type verifierApp struct {
 
 	responseHandler *webResourceResponseReceivedHandler
 	contentHandlers []*responseContentHandler
+	scriptHandlers  []*executeScriptCompletedHandler
 
-	mu                sync.Mutex
-	actions           []func()
-	remaining         []string
-	currentFeedURL    string
-	capturedFeeds     map[string]capturedFeed
-	approvalRefresh   map[string]bool
-	navigationRetries map[string]int
-	completionPosted  bool
-	needsUserPosted   bool
-	windowShown       bool
-	challengeTimer    *time.Timer
-	feedWatchdog      *time.Timer
+	// navigationResponded and navigationChallenge describe the current navigation attempt. They
+	// are only touched on the UI thread, like currentFeedURL.
+	navigationResponded bool
+	navigationChallenge bool
+
+	mu                       sync.Mutex
+	actions                  []func()
+	remaining                []string
+	currentFeedURL           string
+	capturedFeeds            map[string]capturedFeed
+	approvalRefresh          map[string]bool
+	navigationRetries        map[string]int
+	connectionFailuresPosted map[string]bool
+	completionPosted         bool
+	needsUserPosted          bool
+	windowShown              bool
+	challengeTimer           *time.Timer
+	feedWatchdog             *time.Timer
+	documentTimer            *time.Timer
 }
 
 var activeApp *verifierApp
@@ -141,18 +156,20 @@ func main() {
 
 func newVerifierApp(opts cliOptions) *verifierApp {
 	return &verifierApp{
-		opts:              opts,
-		log:               newVerifierLogger(opts),
-		remaining:         append([]string(nil), opts.FeedURLs...),
-		capturedFeeds:     map[string]capturedFeed{},
-		approvalRefresh:   map[string]bool{},
-		navigationRetries: map[string]int{},
+		opts:                     opts,
+		log:                      newVerifierLogger(opts),
+		remaining:                append([]string(nil), opts.FeedURLs...),
+		capturedFeeds:            map[string]capturedFeed{},
+		approvalRefresh:          map[string]bool{},
+		navigationRetries:        map[string]int{},
+		connectionFailuresPosted: map[string]bool{},
 	}
 }
 
 func (a *verifierApp) run() error {
 	activeApp = a
-	a.log.Printf("started verification_id=%s host=%s feeds=%d", a.opts.VerificationID, a.opts.VerificationHost, len(a.opts.FeedURLs))
+	a.opts.ProxyMode, _ = normalizeProxyMode(a.opts.ProxyMode)
+	a.log.Printf("started verification_id=%s host=%s feeds=%d proxy_mode=%s", a.opts.VerificationID, a.opts.VerificationHost, len(a.opts.FeedURLs), a.opts.ProxyMode)
 	if err := os.MkdirAll(a.opts.UserDataDir, 0o755); err != nil {
 		return err
 	}
@@ -164,6 +181,13 @@ func (a *verifierApp) run() error {
 	a.setStatus("FeedMeDaily is opening protected feeds in a persistent WebView2 profile. If Cloudflare asks for a human check, complete it here and leave the window open while the remaining feeds load.")
 
 	chromium := edge.NewChromium()
+	browserArgs := verifierProxyModeArguments(a.opts.ProxyMode)
+	if len(browserArgs) > 0 {
+		if !verifierBrowserArgumentsSupported {
+			return fmt.Errorf("proxy mode %q needs a verifier built with the native_webview2loader tag", a.opts.ProxyMode)
+		}
+		chromium.AdditionalBrowserArgs = browserArgs
+	}
 	chromium.DataPath = a.opts.UserDataDir
 	chromium.NavigationCompletedCallback = func(_ *edge.ICoreWebView2, args *edge.ICoreWebView2NavigationCompletedEventArgs) {
 		a.onNavigationCompleted(uintptr(unsafe.Pointer(args)))
@@ -320,7 +344,14 @@ func (a *verifierApp) navigateNextFeed() {
 	a.setStatus(fmt.Sprintf("Opening protected feed %d/%d. If Cloudflare appears, complete the check and keep this window open.", len(a.capturedFeeds)+1, len(a.opts.FeedURLs)))
 	a.log.Printf("navigate feed=%s", a.currentFeedURL)
 	a.feedWatchdog = a.revealAfter(a.currentFeedURL, quietFeedTimeout, "feed capture watchdog")
-	a.chromium.Navigate(a.currentFeedURL)
+	a.navigate(a.currentFeedURL)
+}
+
+// navigate starts a navigation attempt for feedURL. The host has not answered it yet.
+func (a *verifierApp) navigate(feedURL string) {
+	a.navigationResponded = false
+	a.navigationChallenge = false
+	a.chromium.Navigate(feedURL)
 }
 
 func (a *verifierApp) stopFeedTimers() {
@@ -332,6 +363,47 @@ func (a *verifierApp) stopFeedTimers() {
 		a.feedWatchdog.Stop()
 		a.feedWatchdog = nil
 	}
+	if a.documentTimer != nil {
+		a.documentTimer.Stop()
+		a.documentTimer = nil
+	}
+}
+
+// scheduleDocumentRead covers a page that loaded the feed without a readable response body for
+// the feed URL, such as a feed reached through a redirect. Once the page has settled, the document
+// it displays is the only place the XML exists.
+func (a *verifierApp) scheduleDocumentRead(feedURL string) {
+	if a.documentTimer != nil {
+		a.documentTimer.Stop()
+	}
+	a.documentTimer = time.AfterFunc(documentReadDelay, func() {
+		a.enqueue(func() {
+			a.mu.Lock()
+			pending := !a.completionPosted && a.currentFeedURL == feedURL
+			_, captured := a.capturedFeeds[feedURL]
+			a.mu.Unlock()
+			if pending && !captured {
+				a.readFeedDocument(feedURL)
+			}
+		})
+	})
+}
+
+func (a *verifierApp) readFeedDocument(feedURL string) {
+	handler := newExecuteScriptCompletedHandler(a, feedURL)
+	a.scriptHandlers = append(a.scriptHandlers, handler)
+	if err := executeScript(a.chromium, feedDocumentScript, handler); err != nil {
+		a.log.Printf("document read failed feed=%s error=%s", feedURL, err)
+	}
+}
+
+func (a *verifierApp) onDocumentRead(feedURL string, document feedDocument) {
+	if !looksLikeXML("", document.XML) {
+		a.log.Printf("document is not xml feed=%s document_url=%s bytes=%d", feedURL, document.URL, len(document.XML))
+		return
+	}
+	a.log.Printf("document xml feed=%s document_url=%s bytes=%d", feedURL, document.URL, len(document.XML))
+	a.captureFeed(feedURL, "application/xml", document.XML)
 }
 
 func (a *verifierApp) revealAfter(feedURL string, delay time.Duration, reason string) *time.Timer {
@@ -385,11 +457,85 @@ func (a *verifierApp) onNavigationCompleted(args uintptr) {
 		} else {
 			a.setStatus("Checking whether this protected feed now resolves to XML.")
 		}
+		a.scheduleDocumentRead(a.currentFeedURL)
 		return
 	}
-	a.log.Printf("navigation failed feed=%s", a.currentFeedURL)
-	a.setStatus("The page has not fully loaded yet. If Cloudflare appears, complete the human verification and keep the window open.")
+	status := a.navigationErrorStatus(args, navArgs)
+	if status == webErrorStatusOperationCanceled {
+		// A superseded navigation (our own Navigate, a reload, a user click) is not a failed attempt.
+		a.log.Printf("navigation canceled feed=%s", a.currentFeedURL)
+		return
+	}
+	if a.navigationChallenge {
+		// A challenge page replaces its own navigation when it reloads after approval, and
+		// WebView2 reports the replaced navigation as failed. Retrying here would cancel the
+		// reload in flight, and its own failure report would look like a connection problem.
+		a.navigationChallenge = false
+		a.log.Printf("navigation replaced by challenge reload feed=%s web_error_status=%d (%s)", a.currentFeedURL, status, status.label())
+		return
+	}
+	a.log.Printf("navigation failed feed=%s web_error_status=%d (%s)", a.currentFeedURL, status, status.label())
+	// WebView2 also reports "connection aborted" when the host answered and the navigation was
+	// then dropped, such as for a response Chromium will not display. Only a navigation that
+	// heard nothing from the host says something about the proxy path.
+	if status.isConnectionFailure() && !a.navigationResponded {
+		a.setStatus(fmt.Sprintf("Cannot reach %s (%s). This is a proxy or network problem, not a Cloudflare check. Keep this window open.", a.connectionTarget(), status.reason()))
+		a.postConnectionFailure(status)
+	} else {
+		a.setStatus("The page has not fully loaded yet. If Cloudflare appears, complete the human verification and keep the window open.")
+	}
 	a.retryNavigation(a.currentFeedURL)
+}
+
+func (a *verifierApp) navigationErrorStatus(args uintptr, navArgs *navigationCompletedEventArgs) webErrorStatus {
+	var raw int32
+	hr, _, _ := navArgs.vtbl.GetWebErrorStatus.Call(args, uintptr(unsafe.Pointer(&raw)))
+	if windows.Handle(hr) != windows.S_OK {
+		return webErrorStatusUnknown
+	}
+	return webErrorStatus(raw)
+}
+
+func (a *verifierApp) connectionTarget() string {
+	if host := strings.TrimSpace(a.opts.VerificationHost); host != "" {
+		return host
+	}
+	return a.currentFeedURL
+}
+
+// postConnectionFailure tells the backend the feed host is unreachable over the current proxy
+// path, so it can hand the verification to the other path. It is sent once per feed: the backend
+// either relaunches this helper or keeps the window while the network recovers.
+func (a *verifierApp) postConnectionFailure(status webErrorStatus) {
+	feedURL := a.currentFeedURL
+	a.mu.Lock()
+	if a.completionPosted || a.connectionFailuresPosted[feedURL] {
+		a.mu.Unlock()
+		return
+	}
+	a.connectionFailuresPosted[feedURL] = true
+	a.mu.Unlock()
+
+	a.log.Printf("post network_error feed=%s web_error_status=%d proxy_mode=%s", feedURL, status, a.opts.ProxyMode)
+	payload := callbackPayload{
+		VerificationID:      a.opts.VerificationID,
+		VerificationHost:    a.opts.VerificationHost,
+		FeedURL:             feedURL,
+		Status:              "network_error",
+		ContentType:         "application/xml",
+		SessionVerified:     false,
+		CapturedFeeds:       []capturedFeed{},
+		WebErrorStatus:      int(status),
+		WebErrorStatusLabel: status.label(),
+		ProxyMode:           a.opts.ProxyMode,
+		Error:               status.reason(),
+	}
+	statusCode, responseStatus, err := postPayload(a.opts.CallbackURL, payload)
+	if err != nil {
+		a.log.Printf("callback failed: %s", err)
+		return
+	}
+	a.log.Printf("callback status=%d reason=%s", statusCode, responseStatus)
 }
 
 func (a *verifierApp) refreshAfterApproval(feedURL string) {
@@ -418,7 +564,7 @@ func (a *verifierApp) refreshAfterApproval(feedURL string) {
 				return
 			}
 			a.log.Printf("refresh after approval feed=%s", feedURL)
-			a.chromium.Navigate(feedURL)
+			a.navigate(feedURL)
 		})
 	})
 }
@@ -453,7 +599,7 @@ func (a *verifierApp) retryNavigation(feedURL string) {
 				return
 			}
 			a.log.Printf("retry navigation feed=%s attempt=%d/%d", feedURL, attempt, maxNavRetries)
-			a.chromium.Navigate(feedURL)
+			a.navigate(feedURL)
 		})
 	})
 }
@@ -481,6 +627,7 @@ func (a *verifierApp) onResponseReceived(args uintptr) {
 	if !strings.EqualFold(strings.TrimSpace(requestURI), currentFeed) {
 		return
 	}
+	a.navigationResponded = true
 	var response *webResourceResponseView
 	hr, _, _ = eventArgs.vtbl.GetResponse.Call(args, uintptr(unsafe.Pointer(&response)))
 	if windows.Handle(hr) != windows.S_OK || response == nil {
@@ -501,27 +648,32 @@ func (a *verifierApp) onResponseReceived(args uintptr) {
 func (a *verifierApp) onResponseBody(feedURL, contentType, body string) {
 	a.log.Printf("response feed=%s content_type=%s bytes=%d", feedURL, contentType, len(body))
 	if looksLikeXML(contentType, body) {
-		a.mu.Lock()
-		if _, ok := a.capturedFeeds[feedURL]; !ok {
-			a.capturedFeeds[feedURL] = capturedFeed{FeedURL: feedURL, ContentType: contentType, FeedXML: body}
-		}
-		count := len(a.capturedFeeds)
-		a.mu.Unlock()
-		a.log.Printf("captured xml feed=%s captured=%d/%d", feedURL, count, len(a.opts.FeedURLs))
-		a.enqueue(func() {
-			a.setStatus(fmt.Sprintf("Captured %d/%d protected-feed XML documents.", count, len(a.opts.FeedURLs)))
-			a.navigateNextFeed()
-		})
+		a.captureFeed(feedURL, contentType, body)
 		return
 	}
 	if looksLikeChallenge(contentType, body) {
 		a.log.Printf("challenge detected feed=%s", feedURL)
+		a.navigationChallenge = true
 		a.enqueue(func() {
 			if a.currentFeedURL == feedURL && a.challengeTimer == nil {
 				a.challengeTimer = a.revealAfter(feedURL, challengeGrace, "challenge persisted")
 			}
 		})
 	}
+}
+
+func (a *verifierApp) captureFeed(feedURL, contentType, body string) {
+	a.mu.Lock()
+	if _, ok := a.capturedFeeds[feedURL]; !ok {
+		a.capturedFeeds[feedURL] = capturedFeed{FeedURL: feedURL, ContentType: contentType, FeedXML: body}
+	}
+	count := len(a.capturedFeeds)
+	a.mu.Unlock()
+	a.log.Printf("captured xml feed=%s captured=%d/%d", feedURL, count, len(a.opts.FeedURLs))
+	a.enqueue(func() {
+		a.setStatus(fmt.Sprintf("Captured %d/%d protected-feed XML documents.", count, len(a.opts.FeedURLs)))
+		a.navigateNextFeed()
+	})
 }
 
 func (a *verifierApp) postNeedsUserIfNeeded(reason string) {
