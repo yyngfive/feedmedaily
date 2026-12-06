@@ -188,13 +188,17 @@ function VerificationPanel({
   xml: string;
   onXMLChange: (value: string) => void;
 }) {
+  // 连接失败时不会出现 Cloudflare 验证页，卡片必须说明这是代理或网络问题，而不是等待人机验证。
+  const connectionError = job.verification_connection_error?.trim();
   return (
     <section className="rounded-md border border-amber-300/70 bg-amber-50 px-3 py-3 text-sm text-amber-950">
       <p className="font-semibold">
-        {(job.verification_journal?.trim() || "This feed")} needs manual verification
+        {job.verification_journal?.trim() || "This feed"} {connectionError ? "could not be reached" : "needs manual verification"}
       </p>
       <p className="mt-1 leading-6">
-        If Cloudflare keeps looping, open the feed in your browser, finish the check, and paste the final RSS/XML here.
+        {connectionError
+          ? "The verification window cannot connect to this host through the current proxy or network, so no Cloudflare check is shown. Reopen the window once the connection works, or open the feed in your browser and paste the RSS/XML here."
+          : "If Cloudflare keeps looping, open the feed in your browser, finish the check, and paste the final RSS/XML here."}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button size="sm" variant="secondary" onPress={onReopen}>Reopen verification window</Button>
