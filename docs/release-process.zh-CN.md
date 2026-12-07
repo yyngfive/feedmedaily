@@ -98,3 +98,12 @@ Resolve-DnsName feedmedaily-update.stassenger.top -Type TXT -Server 223.5.5.5
 - 本机默认 DNS 的旧缓存过期后，客户端 `GET /api/app/update?force=1` 返回 `current_version=0.7.2`、`latest_version=0.7.2`、`has_update=false`、`status=up_to_date`。旧版客户端更新提示未另外运行验证。
 - 前端 17 项测试、前端生产构建、Go 全量测试及差异检查通过。用户提出停止冒烟测试前安装流程已启动并完成（退出码 0）；本机安装版本为 0.7.2。此后未追加冒烟测试，后续默认不执行。
 - 收尾提交：`eb7f48db30d917eacd62daf5bae07c1257df74e3`；已回到 `main`，移除临时 release draft 并开启 0.7.3 unreleased section。
+
+### v0.8.0 · 2026-12-07
+
+- Tag 提交为 `f10d8412f36387fdb341ea5d51a03ef3ef3bfb17`，已发布 [FeedMeDaily v0.8.0](https://github.com/yyngfive/feedmedaily/releases/tag/v0.8.0)。
+- 安装包 SHA256 为 `441067453d34407cf6c39f7b88af89aa65ed86b46b9961d5abc1783b890e6f08`，`update.json` SHA256 为 `3d57e14c50c2efab5279e152887b8e5fe34271276568a7eaaaa765c161c2ec91`。两项资产的公开下载与本地文件大小及 SHA256 一致。
+- DNS 记录 `2094020894707601408` 已切换。`dns31.hichina.com`、`dns32.hichina.com` 和阿里公共 DNS `223.5.5.5` 均返回 `version=0.8.0;url=https://github.com/yyngfive/feedmedaily/releases/tag/v0.8.0`，验证时 TTL 均为 600 秒。
+- 对隔离运行的 0.7.2 和 0.8.0 客户端调用 `GET /api/app/update?force=1`，两者均返回 `latest_version=0.8.0`。0.7.2 返回 `has_update=true` 和 `status=update_available`，0.8.0 返回 `has_update=false` 和 `status=up_to_date`。
+- 前端 18 项测试、生产构建、Go 测试和差异检查通过。未运行安装或升级冒烟测试。
+- 收尾提交为 `242955a9cb1cef98278e6b191457b7722cae36ab`，已返回 `main` 并开启 0.8.1 unreleased section。
