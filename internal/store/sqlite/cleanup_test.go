@@ -27,14 +27,14 @@ func TestApplyCleanupOperationsDeletesDuplicateAndMovesReferences(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	duplicateID, _, err := store.UpsertPaper(Paper{
+	duplicateID, _, err := store.UpsertPaperWithKey(Paper{
 		SourceURL: "https://example.com/feed",
 		Title:     "Canonical paper",
 		URL:       "https://example.com/article",
 		DOI:       stringPointer("10.1000/duplicate-doi"),
 		Abstract:  stringPointer("Recovered abstract"),
 		ReadAt:    timePointer(now.Add(time.Hour)),
-	}, now.Add(time.Minute))
+	}, "doi:10.1000/duplicate-doi", now.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestApplyCleanupOperationsRollsBackOnDOIKeyCollision(t *testing.T) {
 	if _, _, err := store.UpsertPaper(Paper{SourceURL: "feed", Title: "URL copy", URL: "https://example.com/collision"}, now); err != nil {
 		t.Fatal(err)
 	}
-	doiID, _, err := store.UpsertPaper(Paper{SourceURL: "feed", Title: "DOI copy", URL: "https://example.com/collision", DOI: stringPointer("10.1000/collision")}, now.Add(time.Minute))
+	doiID, _, err := store.UpsertPaperWithKey(Paper{SourceURL: "feed", Title: "DOI copy", URL: "https://example.com/collision", DOI: stringPointer("10.1000/collision")}, "doi:10.1000/collision", now.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -551,8 +551,9 @@ func TestApplyCleanupOperationsClosesReviewsReferencingDeletedDuplicate(t *testi
 	}, now); err != nil {
 		t.Fatal(err)
 	}
-	// A DOI gives the duplicate a distinct paper_key so it is stored as its own row.
-	duplicateID, _, err := store.UpsertPaper(Paper{SourceURL: "feed", Title: "Canonical", URL: "https://example.com/canonical", DOI: stringPointer("10.1000/duplicate")}, now.Add(time.Minute))
+	// 修复前 ingest 会为同一 URL 按 DOI 另建一行；这类历史重复行仍要能被清理，
+	// 所以这里用显式 DOI 键写入，不经过 ingest 的同 URL 归并。
+	duplicateID, _, err := store.UpsertPaperWithKey(Paper{SourceURL: "feed", Title: "Canonical", URL: "https://example.com/canonical", DOI: stringPointer("10.1000/duplicate")}, "doi:10.1000/duplicate", now.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -791,4 +792,84 @@ func assertSinglePendingPairReview(t *testing.T, store *Store, pairKey string) {
 
 func timePointer(value time.Time) *time.Time {
 	return &value
+}
+
+// 历史遗留的重复行两边都已分类，清理队列会跳过这类候选；一次性修复必须删掉
+// 重复行、让幸存行接管 DOI 与 doi: 键，并把两边的分类按时间并到幸存行。
+func TestConsolidateDuplicatePapersMergesClassifiedRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "literature.sqlite")
+	store, err := OpenOrCreate(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
+
+	survivorID, _, err := store.UpsertPaper(Paper{
+		SourceURL: "https://example.com/feed",
+		Title:     "Structures of human ADAR2",
+		URL:       "https://example.com/article",
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveClassification(survivorID, Classification{
+		Relevance: "indirect", Confidence: 0.4, Reason: "older run", RecommendedAction: "skip", Model: "fixture",
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	duplicateID, _, err := store.UpsertPaperWithKey(Paper{
+		SourceURL: "https://example.com/feed",
+		Title:     "Structures of human ADAR2",
+		URL:       "https://example.com/article",
+		DOI:       stringPointer("10.1093/nar/gkag1260"),
+	}, "doi:10.1093/nar/gkag1260", now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveClassification(duplicateID, Classification{
+		Relevance: "direct", Confidence: 0.9, Reason: "newer run", RecommendedAction: "read", Model: "fixture",
+	}, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.ConsolidateDuplicatePapers(context.Background(), duplicateID, survivorID, now.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	duplicate, err := store.PaperByID(duplicateID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if duplicate != nil {
+		t.Fatalf("duplicate row still exists: %#v", duplicate)
+	}
+	survivor, err := store.PaperByID(survivorID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if survivor == nil || survivor.DOI == nil || *survivor.DOI != "10.1093/nar/gkag1260" {
+		t.Fatalf("survivor did not take over the DOI: %#v", survivor)
+	}
+	key, err := store.StoredPaperKey(survivorID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key != "doi:10.1093/nar/gkag1260" {
+		t.Fatalf("survivor key was not promoted to the DOI key: %q", key)
+	}
+	latest, err := store.latestClassification(survivorID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest == nil || latest.Reason != "newer run" {
+		t.Fatalf("expected the newest classification to win after consolidation: %#v", latest)
+	}
+	var strays int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM classifications WHERE paper_id = ?`, duplicateID).Scan(&strays); err != nil {
+		t.Fatal(err)
+	}
+	if strays != 0 {
+		t.Fatalf("classification rows still point at the deleted duplicate: %d", strays)
+	}
 }

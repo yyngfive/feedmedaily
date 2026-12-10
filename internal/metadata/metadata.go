@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -169,7 +170,9 @@ func verdictForExternalRecord(paper store.Paper, provider string, recordTitle st
 	if paperYear == "" || recordYear == "" {
 		return DOIVerification{Verdict: DOIVerdictUncertain, Provider: provider, Detail: provider + " publication-date data could not be parsed"}
 	}
-	if !datesMatch(stringValue(paper.PublishedDate), recordDate) {
+	// 与 enrichment 共用同一条日期判据：期次日期晚于网络首发日期属于正常现象，
+	// 只有超出容差窗口才判定为错配，避免清理队列反复建议清掉正确的 DOI。
+	if !publicationDatesCompatible(stringValue(paper.PublishedDate), recordDate) {
 		return DOIVerification{Verdict: DOIVerdictMismatch, Provider: provider, Detail: provider + " publication date does not match the stored date"}
 	}
 	return DOIVerification{Verdict: DOIVerdictVerified, Provider: provider, Detail: fmt.Sprintf("%s title and publication date match", provider)}
@@ -408,12 +411,24 @@ func crossrefRecordTitle(message map[string]any) string {
 	return normalizedString(titles[0])
 }
 
+// crossrefRecordDate 取外部记录的日期，优先网络首发日。RSS 给的是文章首次
+// 上线的日期，而 issued/published 常常已经是被编入期次后的日期，两者相差
+// 数周甚至数月；只有首发日期才和 RSS 日期处在同一坐标系里。
 func crossrefRecordDate(message map[string]any) string {
-	issued, ok := message["issued"].(map[string]any)
+	for _, field := range []string{"published-online", "published", "issued"} {
+		if date := crossrefDateParts(message[field]); date != "" {
+			return date
+		}
+	}
+	return ""
+}
+
+func crossrefDateParts(value any) string {
+	record, ok := value.(map[string]any)
 	if !ok {
 		return ""
 	}
-	dateParts, ok := issued["date-parts"].([]any)
+	dateParts, ok := record["date-parts"].([]any)
 	if !ok || len(dateParts) == 0 {
 		return ""
 	}
@@ -432,12 +447,61 @@ func crossrefRecordDate(message map[string]any) string {
 	return year
 }
 
-// externalRecordMatches 判断外部记录是否对应当前论文：标题与发布日期必须
-// 双双一致才采信（只凭标题一致不足以确认，避免标题近似的无关论文被采纳）；
-// 任一项对不上都判定为错配。RSS 标题可能被截断或带 HTML 标记，因此标题
-// 匹配用归一化后的相等或包含关系；日期按年月比较。
+// externalRecordMatches 判断外部记录是否对应当前论文：标题必须一致，发布日期
+// 允许月级偏差。只凭标题一致不足以确认（标题搜索会召回标题近似的无关论文），
+// 所以日期仍是必要的第二道信号；但出版社普遍先网络首发、数周后才编入期次，
+// 外部记录的期次日期与 RSS 的首发日期天然不同月，不能要求精确相等。
+// RSS 标题可能被截断或带 HTML 标记，因此标题匹配用归一化后的相等或包含关系。
 func externalRecordMatches(paper store.Paper, recordTitle string, recordDate string) bool {
-	return titlesMatch(paper.Title, recordTitle) && datesMatch(stringValue(paper.PublishedDate), recordDate)
+	if !titlesMatch(paper.Title, recordTitle) {
+		return false
+	}
+	return publicationDatesCompatible(stringValue(paper.PublishedDate), recordDate)
+}
+
+// doiDateToleranceMonths 是论文日期与外部记录日期允许的最大月差。真实错配
+// 都是"把 2008 年论文的 DOI 挂到 2026 年新文上"这类年级差异，±6 个月既覆盖
+// 网络首发到编入期次的滞后（Science 常见 1–3 个月），也覆盖出版社事后补录
+// 更正记录、记录日期略早于 RSS 日期的情况。
+const doiDateToleranceMonths = 6
+
+// publicationDatesCompatible 判断论文日期与外部记录日期是否指向同一版本。
+// 年月相同视为一致；只有年份可比较时按年判断；两者都带月份时按月差判断。
+// 任一侧无法解析出年份时无法完成日期校验，按不采信处理。
+func publicationDatesCompatible(paperDate string, recordDate string) bool {
+	paperYear, paperMonth := parseYearMonth(paperDate)
+	recordYear, recordMonth := parseYearMonth(recordDate)
+	if paperYear == "" || recordYear == "" {
+		return false
+	}
+	if paperMonth == "" || recordMonth == "" {
+		return paperYear == recordYear
+	}
+	paperIndex, ok := yearMonthIndex(paperYear, paperMonth)
+	if !ok {
+		return false
+	}
+	recordIndex, ok := yearMonthIndex(recordYear, recordMonth)
+	if !ok {
+		return false
+	}
+	delta := recordIndex - paperIndex
+	if delta < 0 {
+		delta = -delta
+	}
+	return delta <= doiDateToleranceMonths
+}
+
+func yearMonthIndex(year string, month string) (int, bool) {
+	yearValue, err := strconv.Atoi(year)
+	if err != nil {
+		return 0, false
+	}
+	monthValue, err := strconv.Atoi(month)
+	if err != nil || monthValue < 1 || monthValue > 12 {
+		return 0, false
+	}
+	return yearValue*12 + monthValue, true
 }
 
 func titlesMatch(paperTitle string, recordTitle string) bool {
