@@ -15,6 +15,7 @@ export function PaperListSection({
   loading,
   needsFeedSetup,
   markAllReadBusy,
+  scopeLoading,
   onOpenAdmin,
   onMarkAllRead,
   onMarkSelectedRangeRead,
@@ -40,6 +41,7 @@ export function PaperListSection({
   loading: boolean;
   needsFeedSetup: boolean;
   markAllReadBusy: boolean;
+  scopeLoading: boolean;
   onOpenAdmin: () => void;
   onMarkAllRead: () => void;
   onMarkSelectedRangeRead: () => void;
@@ -123,7 +125,7 @@ export function PaperListSection({
             <Button
               size="sm"
               variant="outline"
-              isDisabled={unreadSelectedRangeCount === 0 || markAllReadBusy}
+              isDisabled={unreadSelectedRangeCount === 0 || markAllReadBusy || scopeLoading}
               onPress={onMarkSelectedRangeRead}
             >
               {markAllReadBusy
@@ -133,7 +135,7 @@ export function PaperListSection({
             <Button
               size="sm"
               variant="outline"
-              isDisabled={unreadVisibleCount === 0 || markAllReadBusy}
+              isDisabled={unreadVisibleCount === 0 || markAllReadBusy || scopeLoading}
               onPress={onMarkAllRead}
             >
               {markAllReadBusy

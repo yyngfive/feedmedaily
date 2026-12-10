@@ -28,7 +28,13 @@ func (s *Server) handleReportLatest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	report, err := sqliteStore.BuildLatestReport(time.Now().UTC())
+	var report store.Report
+	now := time.Now().UTC()
+	if r.URL.Query().Get("view") == "home" {
+		report, err = sqliteStore.BuildHomeReport(r.Context(), now)
+	} else {
+		report, err = sqliteStore.BuildLatestReport(now)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

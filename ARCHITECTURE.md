@@ -34,7 +34,7 @@ FeedMeDaily is a local-first literature triage app for journal RSS feeds. The cu
 6. Classifications, feedback, profile proposals, Zotero save status, and completed-job LLM usage are persisted in SQLite.
 7. A manually launched database-cleanup job scans all papers without classifications, removes only exact URL/DOI duplicate copies whose titles agree, repairs explicit DOI metadata mismatches while retaining the article, and sends title-only, DOI-conflict, or uncertain cases to a persistent review queue before classification.
 8. `feedmedailyd` serves `web/dist` and exposes the local JSON API surface.
-9. The API service keeps a long-lived SQLite handle open for request reuse, and the UI reads the latest report through `/api/report/latest`, rebuilt from SQLite-backed state rather than replayed from disk report snapshots.
+9. The API service keeps a long-lived SQLite handle open for request reuse. The UI requests `/api/report/latest?view=home` for the initial reading results, then loads the full SQLite-backed report in the background.
 
 `papers.id` is an internal SQLite record identifier, not a user-readable paper identity. Any paper-specific UI/job notice or structured diagnostic log (including sync warnings, classification errors, feedback/reconciliation items, cleanup reviews, and confirmations) must provide the RSS title and article URL together; the numeric ID may be supplemental. If DOI repair tries to re-key a paper to a URL key that another row already owns, it reports the collision and leaves both rows intact. The normal classification flow treats each remaining unclassified row independently; later cleanup applies its existing conservative duplicate rules, and already-classified duplicate rows are kept.
 
@@ -185,7 +185,7 @@ The main app uses a three-column layout:
 Behavioral baseline:
 
 - if no profile exists, onboarding is shown first with split basic/advanced settings, standalone settings saving, bootstrap job status, and an editable initial profile review card
-- if a profile exists, the three-column review shell renders immediately and the paper list begins loading as soon as the report request starts
+- if a profile exists, the three-column review shell renders immediately. The first response supplies up to 40 cards per relevance and exact relevance counts for the unread 30-day window. The UI can show the first 40 cards of a relevance tab or its empty state while the full report loads. Filters needing the full library wait for it, as do paper edits and bulk read actions.
 - if a profile exists but no feeds exist, the app switches into a feed-initialization empty state once feed loading resolves
 - the default review view is `Unread + Last 30 days`
 - FiltersSidebar owns filters and report/profile context; relevance counts appear only in PaperListSection. The workspace has no footer; Settings → App owns app exit, version/update information, and directory-opening actions.
@@ -233,6 +233,8 @@ Dashboard presents reclassification scopes in a single selector; `Custom range` 
 ## Reporting
 
 The supported report read path is the live `/api/report/latest` API backed by SQLite and current profile state.
+
+The initial `view=home` query ranks eligible paper IDs by the latest classification and review date before loading card and detail data. This keeps the initial payload bounded while reusing existing paper, feedback and Zotero decoding. The full report is still used for subsequent refreshes and complete-library interactions.
 
 That report path is optimized for the current UI by using batched SQLite reads and lightweight `raw_json` extraction for card-list fields such as abstract HTML and abstract images.
 

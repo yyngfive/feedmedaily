@@ -61,8 +61,9 @@ export function useAppData(state: AppState) {
     return next.profile;
   }, [profileRef, setProfile, setProfileResolved]);
 
-  const refreshReport = React.useCallback(async (source = "report") => {
-    const refreshId = `report-${++reportRefreshSequenceRef.current}`;
+  const refreshReport = React.useCallback(async (source = "report", homeFirst = false) => {
+    const sequence = ++reportRefreshSequenceRef.current;
+    const refreshId = `report-${sequence}`;
     const startedAt = performance.now();
     const currentSelectedId = selectedIdRef.current;
     const currentPendingReadOverrides = pendingReadOverridesRef.current;
@@ -74,7 +75,14 @@ export function useAppData(state: AppState) {
       pendingOverrideIds: Object.keys(currentPendingReadOverrides).map(Number),
     });
     try {
-      const next = await fetchLatestReport();
+      const first = homeFirst ? await fetchLatestReport("home").catch(() => null) : null;
+      if (sequence !== reportRefreshSequenceRef.current) return;
+      if (first?.home) {
+        setReportLoadError(null);
+        setReport(first);
+      }
+      const next = first && !first.home ? first : await fetchLatestReport();
+      if (sequence !== reportRefreshSequenceRef.current) return;
       const nextPapersById = new Map(next.papers.map((paper) => [paper.id, paper]));
       logMarkReadDebug("report.refresh.succeeded", {
         refreshId, source, durationMs: Math.round(performance.now() - startedAt), paperCount: next.papers.length,
@@ -101,6 +109,7 @@ export function useAppData(state: AppState) {
       confirmedOverrides.forEach(({paperId, refreshedReadAt}) => logMarkReadDebug("mark-read.override.confirmed", {paperId, refreshId, source, refreshedReadAt}));
       return next;
     } catch (error) {
+      if (sequence !== reportRefreshSequenceRef.current) return;
       setReportLoadError(errorText(error, "Could not load the paper list from the local library."));
       logMarkReadDebug("report.refresh.failed", {refreshId, source, durationMs: Math.round(performance.now() - startedAt), message: errorText(error, "Could not load the paper list from the local library.")});
       throw error;
@@ -178,7 +187,7 @@ export function useAppData(state: AppState) {
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [adminOpen, schedulerSaving, setScheduler]);
 
-  const refreshReviewCore = React.useCallback(async (currentProfile?: ClassificationProfile | null, source = "review-core") => {
+  const refreshReviewCore = React.useCallback(async (currentProfile?: ClassificationProfile | null, source = "review-core", homeFirst = false) => {
     const profileValue = currentProfile ?? profileRef.current;
     if (!profileValue) {
       setReport(EMPTY_REPORT);
@@ -187,7 +196,7 @@ export function useAppData(state: AppState) {
       return;
     }
     const tasks = [
-      {name: "report.load.failed", run: () => refreshReport(`${source}:report`), fallback: "Could not load the paper list from the local library."},
+      {name: "report.load.failed", run: () => refreshReport(`${source}:report`, homeFirst), fallback: "Could not load the paper list from the local library."},
       {name: "feeds.load.failed", run: refreshFeeds, fallback: "Could not load RSS feed settings."},
     ] as const;
     const results = await Promise.allSettled(tasks.map((task) => task.run()));
@@ -249,7 +258,7 @@ export function useAppData(state: AppState) {
       try {
         const currentProfile = await refreshProfileGate();
         if (cancelled) return;
-        if (currentProfile) void refreshReviewCore(currentProfile);
+        if (currentProfile) void refreshReviewCore(currentProfile, "startup", true);
         void refreshAdminData({includeUpdate: false});
       } catch (error) {
         if (!cancelled) {

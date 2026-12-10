@@ -141,8 +141,9 @@ export function App() {
         <PaperListSection
           hasNoFetchedPapers={review.hasNoFetchedPapers}
           loadError={state.reportLoadError}
-          loading={(state.reportLoading || !state.feedsLoaded) && state.report.papers.length === 0}
+          loading={!state.feedsLoaded || (state.reportLoading && (state.report.home ? review.hidePartialResults : state.report.papers.length === 0))}
           markAllReadBusy={state.bulkReadSubmitting}
+          scopeLoading={Boolean(state.report.home)}
           needsFeedSetup={review.needsFeedSetup}
           onMarkAllRead={() => void review.persistVisibleReadStatus()}
           onMarkSelectedRangeRead={() => void review.persistSelectedRangeReadStatus()}
@@ -164,13 +165,14 @@ export function App() {
           topics={state.report.topics}
           unreadSelectedRangeCount={review.selectedRangeUnreadPapers.length}
           unreadVisibleCount={review.visibleList.filter((paper) => !paper.read_at).length}
-          visibleBaseCount={review.visibleBase.length}
+          visibleBaseCount={review.visibleBaseCount}
           visibleTotals={review.visibleTotals}
         />
         <DetailPanel
           paper={review.needsFeedSetup ? null : review.selectedPaper}
           isUnread={Boolean(review.selectedPaper && !review.selectedPaper.read_at)}
           markReadBusy={review.selectedPaper?.id === state.markReadRequest?.paperId && state.markReadSubmitting}
+          actionsLoading={Boolean(state.report.home)}
           onMarkRead={() => review.selectedPaper && void review.persistReadStatus(review.selectedPaper.id)}
           onMarkWrong={() => review.selectedPaper && review.openFeedbackModal(review.selectedPaper)}
           onSave={() => review.selectedPaper && review.openZoteroModal(review.selectedPaper)}

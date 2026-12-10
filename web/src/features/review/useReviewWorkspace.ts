@@ -34,11 +34,15 @@ export function useReviewWorkspace(state: AppState, data: AppData) {
   const journalOptions = React.useMemo(() => Array.from(new Map(effectivePapers.map((paper) => [journalKey(paper), {value: journalKey(paper), label: journalDisplay(paper)}])).values()).sort((a, b) => a.label.localeCompare(b.label)), [effectivePapers]);
   const normalizedSelectedJournals = React.useMemo(() => Array.from(new Set(selectedJournals)), [selectedJournals]);
   const selectedJournalSet = React.useMemo(() => new Set(normalizedSelectedJournals), [normalizedSelectedJournals]);
+  const homeMatches = Boolean(report.home && dateFilter === "30d" && readFilter === "unread" &&
+    feedbackFilter === "all" && topicFilter === "all" && sortOption === "date-desc" && selectedJournalSet.size === 0 && !query && !deferredQuery);
   const filteredBase = React.useMemo(() => effectivePapers.filter((paper) => {
-    const haystack = [paper.title, paper.classification.translated_title_zh ?? "", paper.abstract ?? "", paper.journal ?? "", journalDisplay(paper), paper.authors?.join(" ") ?? "", paper.feedback_status?.note ?? ""].join(" ").toLowerCase();
+    if (deferredQuery) {
+      const haystack = [paper.title, paper.classification.translated_title_zh ?? "", paper.abstract ?? "", paper.journal ?? "", journalDisplay(paper), paper.authors?.join(" ") ?? "", paper.feedback_status?.note ?? ""].join(" ").toLowerCase();
+      if (!haystack.includes(deferredQuery.toLowerCase())) return false;
+    }
     const hasFeedback = Boolean(paper.feedback_status?.has_feedback);
-    return (!deferredQuery || haystack.includes(deferredQuery.toLowerCase())) &&
-      (selectedJournalSet.size === 0 || selectedJournalSet.has(journalKey(paper))) &&
+    return (selectedJournalSet.size === 0 || selectedJournalSet.has(journalKey(paper))) &&
       (readFilter === "all" || (readFilter === "read" ? Boolean(paper.read_at) : !paper.read_at)) &&
       (feedbackFilter === "all" || (feedbackFilter === "marked" ? hasFeedback : !hasFeedback)) &&
       matchesTopicFilter(paper, topicFilter, report.topics) &&
@@ -61,10 +65,18 @@ export function useReviewWorkspace(state: AppState, data: AppData) {
   }, [filtered, sortOption]);
   const lastUpdateLabel = React.useMemo(() => report.last_updated_at?.slice(0, 10) ?? "Never", [report.last_updated_at]);
   const needsFeedSetup = Boolean(profile && feedsLoaded && feeds.length === 0);
-  const hasNoFetchedPapers = feedsLoaded && !reportLoading && !reportLoadError && !needsFeedSetup && feeds.length > 0 && report.papers.length === 0;
-  const visibleBase = React.useMemo(() => needsFeedSetup ? [] : filteredBase, [filteredBase, needsFeedSetup]);
-  const visibleList = React.useMemo(() => needsFeedSetup ? [] : sortedFiltered, [needsFeedSetup, sortedFiltered]);
-  const visibleTotals = React.useMemo(() => relevanceCounts(visibleBase), [visibleBase]);
+  const hasNoFetchedPapers = feedsLoaded && !reportLoadError && !needsFeedSetup &&
+    (report.home ? !report.home.library_has_papers : !reportLoading && report.papers.length === 0);
+  const hidePartialResults = Boolean(report.home && !homeMatches);
+  const visibleBase = React.useMemo(() => needsFeedSetup || hidePartialResults ? [] : filteredBase, [filteredBase, needsFeedSetup, hidePartialResults]);
+  const visibleList = React.useMemo(() => {
+    if (needsFeedSetup || hidePartialResults) return [];
+    return report.home ? sortedFiltered.slice(0, report.home.page_size) : sortedFiltered;
+  }, [needsFeedSetup, hidePartialResults, report.home, sortedFiltered]);
+  const visibleTotals = React.useMemo(() => homeMatches ? {
+    direct: report.totals.direct, indirect: report.totals.indirect, unrelated: report.totals.unrelated,
+  } : relevanceCounts(visibleBase), [homeMatches, report.totals, visibleBase]);
+  const visibleBaseCount = homeMatches ? report.totals.total : visibleBase.length;
 
   React.useEffect(() => {
     if (readMutationSubmitting) return;
@@ -97,9 +109,9 @@ export function useReviewWorkspace(state: AppState, data: AppData) {
     return markReadRequest.paperId;
   }, [markReadRequest, selectedId]);
   const selectedPaper = React.useMemo(() => {
-    if (needsFeedSetup || selectedPaperId == null) return null;
+    if (needsFeedSetup || hidePartialResults || selectedPaperId == null) return null;
     return visibleList.find((paper) => paper.id === selectedPaperId) ?? effectivePapers.find((paper) => paper.id === selectedPaperId) ?? null;
-  }, [effectivePapers, needsFeedSetup, selectedPaperId, visibleList]);
+  }, [effectivePapers, hidePartialResults, needsFeedSetup, selectedPaperId, visibleList]);
   const selectedRangeUnreadPapers = React.useMemo(() => {
     if (selectedPaperId == null) return [];
     const selectedIndex = visibleList.findIndex((paper) => paper.id === selectedPaperId);
@@ -283,7 +295,7 @@ export function useReviewWorkspace(state: AppState, data: AppData) {
 
   return {
     effectivePapers, journalOptions, normalizedSelectedJournals, lastUpdateLabel, needsFeedSetup, hasNoFetchedPapers,
-    visibleBase, visibleList, visibleTotals, selectedPaper, selectedPaperId, selectedRangeUnreadPapers,
+    visibleBaseCount, visibleList, visibleTotals, hidePartialResults, selectedPaper, selectedPaperId, selectedRangeUnreadPapers,
     persistReadStatus, persistVisibleReadStatus, persistSelectedRangeReadStatus,
     openZoteroModal, handleSaveToZotero, openFeedbackModal, submitFeedback, handleDeleteFeedback,
     handleCreateFeedbackTopic, toggleJournalFilter, resetFilters, query,

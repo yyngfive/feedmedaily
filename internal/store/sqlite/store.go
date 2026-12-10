@@ -128,6 +128,12 @@ type Report struct {
 	Topics *ReportTopics `json:"topics,omitempty"`
 	Papers []ReportPaper `json:"papers"`
 	Errors []string      `json:"errors"`
+	Home   *ReportHome   `json:"home,omitempty"`
+}
+
+type ReportHome struct {
+	LibraryHasPapers bool `json:"library_has_papers"`
+	PageSize         int  `json:"page_size"`
 }
 
 type ReportTopic struct {

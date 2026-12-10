@@ -101,9 +101,9 @@ async function localVoidRequest(
   }
 }
 
-export async function fetchLatestReport(): Promise<Report> {
+export async function fetchLatestReport(view?: "home"): Promise<Report> {
   return localJSONRequest(
-    "/api/report/latest",
+    view === "home" ? "/api/report/latest?view=home" : "/api/report/latest",
     undefined,
     "load the paper list from the local library",
     "Could not load the paper list from the local library",

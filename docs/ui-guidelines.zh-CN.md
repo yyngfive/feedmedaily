@@ -145,7 +145,7 @@ HeroUI 负责可访问性、键盘行为、焦点管理、ARIA 语义和基础�
 
 ## 7. 性能与代码边界
 
-- `/api/report/latest` 是首屏关键路径；保持批量读取，不得重新引入逐论文查询或请求级 SQLite 反复打开关闭。
+- 首次打开使用 `/api/report/latest?view=home` 显示默认筛选下的首批卡片或对应空状态。完整报告在后台加载；需要完整论文范围的筛选继续显示加载状态，已读、反馈和 Zotero 写入等操作在完整报告就绪后启用。两个接口都复用共享 SQLite 读连接与批量查询。
 - app update、scheduler、settings、proposal 和 feedback 属于非关键后台加载，不能阻塞论文列表。
 - 在 `web/src/app/App.tsx` 和 `web/src/main.tsx` 中，顶层 helper 与组件保留简短中文注释说明职责。
 - UI 行为变化应同步更新 `ARCHITECTURE.md`；用户可感知的改进应记录在 `CHANGELOG.md` 当前未发布版本。

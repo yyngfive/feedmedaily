@@ -1,18 +1,33 @@
 package sqlite
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/yyngfive/scirssagent/internal/journals"
-	_ "modernc.org/sqlite"
 	"strings"
 	"time"
+
+	"github.com/yyngfive/scirssagent/internal/journals"
+	_ "modernc.org/sqlite"
 )
 
+const homePapersPerRelevance = 40
+
 func (s *Store) BuildLatestReport(now time.Time) (Report, error) {
-	// 从 papers + latest classification + feedback + zotero 实时组装最新报告。
+	return s.buildReport(context.Background(), now, false)
+}
+
+// BuildHomeReport returns a bounded first page with complete counts for the default reading filters.
+func (s *Store) BuildHomeReport(ctx context.Context, now time.Time) (Report, error) {
+	return s.buildReport(ctx, now, true)
+}
+
+func (s *Store) buildReport(ctx context.Context, now time.Time, home bool) (Report, error) {
 	report := emptyReport(now.UTC())
+	if home {
+		report.Home = &ReportHome{PageSize: homePapersPerRelevance}
+	}
 	if len(s.paperColumns) == 0 || len(s.classificationColumns) == 0 {
 		return report, nil
 	}
@@ -20,13 +35,10 @@ func (s *Store) BuildLatestReport(now time.Time) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	papers, err := s.listReportPapers()
-	if err != nil {
+	report.LastUpdatedAt = lastUpdatedAt
+	if err := s.loadReportPapers(ctx, &report); err != nil {
 		return Report{}, err
 	}
-	report.LastUpdatedAt = lastUpdatedAt
-	report.Papers = papers
-	report.Totals = reportTotals(papers)
 	return report, nil
 }
 
@@ -49,28 +61,58 @@ func (s *Store) latestReportUpdatedAt() (*time.Time, error) {
 	return &parsed, nil
 }
 
-func (s *Store) listReportPapers() ([]ReportPaper, error) {
-	rows, err := s.db.Query(s.reportPapersQuery())
+func (s *Store) loadReportPapers(ctx context.Context, report *Report) error {
+	home := report.Home != nil
+	var args []any
+	if home {
+		day, _ := time.ParseInLocation(time.DateOnly, report.ReportDate, time.Local)
+		// Match the browser's inclusive local-midnight window across DST changes.
+		cutoff := day.Add(-30 * 24 * time.Hour)
+		if cutoff.Hour() != 0 || cutoff.Minute() != 0 {
+			cutoff = cutoff.AddDate(0, 0, 1)
+		}
+		args = []any{cutoff.Format(time.DateOnly), report.ReportDate, homePapersPerRelevance}
+	}
+	rows, err := s.db.QueryContext(ctx, s.reportPapersQuery(home), args...)
 	if err != nil {
-		return nil, fmt.Errorf("query report papers: %w", err)
+		return fmt.Errorf("query report papers: %w", err)
 	}
 	defer rows.Close()
 
-	items := []ReportPaper{}
+	var relevanceCount int
+	var extraColumns []any
+	if home {
+		extraColumns = []any{&relevanceCount}
+	}
 	for rows.Next() {
-		paper, err := scanReportPaper(rows)
+		paper, err := scanReportPaper(rows, extraColumns...)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		items = append(items, paper)
+		report.Papers = append(report.Papers, paper)
+		if home {
+			report.Totals[paper.Classification.Relevance] = relevanceCount
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate report papers: %w", err)
+		return fmt.Errorf("iterate report papers: %w", err)
 	}
-	return items, nil
+	if !home {
+		report.Totals = reportTotals(report.Papers)
+		return nil
+	}
+	report.Totals["total"] = report.Totals["direct"] + report.Totals["indirect"] + report.Totals["unrelated"]
+	report.Home.LibraryHasPapers = len(report.Papers) != 0
+	if !report.Home.LibraryHasPapers {
+		err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM classifications c JOIN papers p ON p.id = c.paper_id)").Scan(&report.Home.LibraryHasPapers)
+		if err != nil {
+			return fmt.Errorf("check for classified papers: %w", err)
+		}
+	}
+	return nil
 }
 
-func (s *Store) reportPapersQuery() string {
+func (s *Store) reportPapersQuery(home bool) string {
 	classificationCTE := `latest_classifications AS (
 		SELECT paper_id, id,
 			ROW_NUMBER() OVER (PARTITION BY paper_id ORDER BY classified_at DESC, id DESC) AS rn
@@ -137,28 +179,56 @@ func (s *Store) reportPapersQuery() string {
 		)
 	}
 
+	homeCTE, countsColumn, where := "", "", ""
+	paperSource := "FROM papers p " + classificationJoin
+	orderBy := "p.first_seen_at DESC, p.id DESC"
+	if home {
+		// Rank recent IDs before reading the heavy fields for the first cards.
+		reviewDate := "COALESCE(p.published_date, substr(p.first_seen_at, 1, 10))"
+		readAt := "NULL"
+		if s.paperColumns["read_at"] {
+			readAt = "p.read_at"
+		}
+		homeCTE = fmt.Sprintf(`,
+		home_papers AS (
+			SELECT p.id AS paper_id, lc.id AS classification_id,
+				COUNT(*) OVER (PARTITION BY lc.relevance) AS relevance_count,
+				ROW_NUMBER() OVER (
+					PARTITION BY lc.relevance ORDER BY %s DESC, p.first_seen_at DESC, p.id DESC
+				) AS row_number
+			FROM papers p
+			%s
+			WHERE %s IS NULL AND %s BETWEEN ? AND ?
+		)`, reviewDate, classificationJoin, readAt, reviewDate)
+		paperSource = `FROM home_papers h
+			JOIN papers p ON p.id = h.paper_id
+			JOIN classifications lc ON lc.id = h.classification_id`
+		countsColumn = ", h.relevance_count"
+		where = "WHERE h.row_number <= ?"
+	}
 	return fmt.Sprintf(`
-		WITH %s %s, %s
+		WITH %s %s, %s %s
 		SELECT
 			p.id, p.source_url, p.feed_title, p.title, p.url, p.doi, p.journal, p.authors_json, p.abstract,
 			%s AS abstract_source, p.published_date, p.first_seen_at, %s AS read_at, p.raw_json,
 			lc.relevance, lc.confidence, lc.reason, lc.topic_tags_json, %s, lc.model, %s,
 			lf.corrected_relevance, lf.corrected_topic, lf.note, lf.created_at, lf.state, lf.used_in_prompt,
-			lz.state, lz.item_key, lz.error_message, lz.attempted_at, lz.saved_at
-		FROM papers p
+			lz.state, lz.item_key, lz.error_message, lz.attempted_at, lz.saved_at %s
 		%s
 		LEFT JOIN latest_feedback lf ON lf.paper_id = p.id AND lf.rn = 1
 		LEFT JOIN latest_zotero lz ON lz.paper_id = p.id AND lz.rn = 1
-		ORDER BY p.first_seen_at DESC
+		%s
+		ORDER BY %s
 	`,
 		classificationCTE,
 		latestFeedbackCTE,
 		latestZoteroCTE,
+		homeCTE,
 		s.columnExpr(s.paperColumns, "abstract_source", quote(abstractSourceNone)),
 		s.columnExpr(s.paperColumns, "read_at", "NULL"),
 		s.columnExpr(s.classificationColumns, "recommended_action", quote("scan")),
 		s.columnExpr(s.classificationColumns, "translated_title_zh", "NULL"),
-		classificationJoin,
+		countsColumn, paperSource, where, orderBy,
 	)
 }
 
@@ -243,7 +313,7 @@ func buildReportPaper(base paperRow, classification Classification, feedbackStat
 	}, nil
 }
 
-func scanReportPaper(scanner interface{ Scan(dest ...any) error }) (ReportPaper, error) {
+func scanReportPaper(scanner interface{ Scan(dest ...any) error }, extraColumns ...any) (ReportPaper, error) {
 	var base paperRow
 	var feedTitle sql.NullString
 	var doi sql.NullString
@@ -274,7 +344,7 @@ func scanReportPaper(scanner interface{ Scan(dest ...any) error }) (ReportPaper,
 	var zoteroAttemptedAt sql.NullString
 	var zoteroSavedAt sql.NullString
 
-	if err := scanner.Scan(
+	columns := []any{
 		&base.ID,
 		&base.SourceURL,
 		&feedTitle,
@@ -307,7 +377,8 @@ func scanReportPaper(scanner interface{ Scan(dest ...any) error }) (ReportPaper,
 		&zoteroErrorMessage,
 		&zoteroAttemptedAt,
 		&zoteroSavedAt,
-	); err != nil {
+	}
+	if err := scanner.Scan(append(columns, extraColumns...)...); err != nil {
 		return ReportPaper{}, fmt.Errorf("scan report paper row: %w", err)
 	}
 	recordContext := paperRecordLabel(Paper{ID: base.ID, Title: base.Title, URL: base.URL})

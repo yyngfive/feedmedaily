@@ -1,12 +1,76 @@
 package sqlite
 
 import (
-	_ "modernc.org/sqlite"
+	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 )
+
+func TestBuildHomeReportCapsCardsButKeepsDefaultFilterCounts(t *testing.T) {
+	store, err := OpenOrCreate(filepath.Join(t.TempDir(), "literature.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	now := time.Date(2026, 5, 16, 8, 0, 0, 0, time.UTC)
+	home, err := store.BuildHomeReport(t.Context(), now)
+	if err != nil || home.Home == nil || home.Home.LibraryHasPapers || len(home.Papers) != 0 {
+		t.Fatalf("expected an empty library: home = %#v, err = %v", home, err)
+	}
+	addPaper := func(number int, publishedDate *string, readAt *time.Time, relevance string) int64 {
+		t.Helper()
+		id, _, err := store.UpsertPaper(Paper{
+			SourceURL:     "https://example.com/rss",
+			Title:         fmt.Sprintf("Paper %d", number),
+			URL:           fmt.Sprintf("https://example.com/paper/%d", number),
+			PublishedDate: publishedDate,
+			ReadAt:        readAt,
+		}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SaveClassification(id, Classification{Relevance: relevance, Model: "fixture"}, now); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	earlierDate := "2026-05-15"
+	oldest := addPaper(0, &earlierDate, nil, "direct")
+	for i := 1; i < homePapersPerRelevance; i++ {
+		addPaper(i, &earlierDate, nil, "direct")
+	}
+	newest := addPaper(100, nil, nil, "direct")
+	addPaper(101, &earlierDate, nil, "indirect")
+	addPaper(102, &earlierDate, &now, "direct")
+	oldDate, futureDate := "2026-04-01", "2026-05-17"
+	addPaper(103, &oldDate, nil, "direct")
+	addPaper(104, &futureDate, nil, "direct")
+
+	home, err = store.BuildHomeReport(t.Context(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if home.Home == nil || !home.Home.LibraryHasPapers || len(home.Papers) != homePapersPerRelevance+1 ||
+		home.Totals["total"] != homePapersPerRelevance+2 || home.Totals["direct"] != homePapersPerRelevance+1 ||
+		home.Totals["indirect"] != 1 || !slices.ContainsFunc(home.Papers, func(p ReportPaper) bool { return p.ID == newest }) ||
+		slices.ContainsFunc(home.Papers, func(p ReportPaper) bool { return p.ID == oldest }) {
+		t.Fatalf("unexpected home page: %d papers, totals %v, homepage %v", len(home.Papers), home.Totals, home.Home)
+	}
+	full, err := store.BuildLatestReport(now)
+	if err != nil || full.Home != nil || len(full.Papers) != homePapersPerRelevance+5 {
+		t.Fatalf("expected the full library: %d papers, err = %v", len(full.Papers), err)
+	}
+	home, err = store.BuildHomeReport(t.Context(), now.AddDate(0, 3, 0))
+	if err != nil || home.Home == nil || !home.Home.LibraryHasPapers || len(home.Papers) != 0 {
+		t.Fatalf("expected an empty view in a populated library: home = %#v, err = %v", home, err)
+	}
+}
 
 func TestBuildLatestReportReturnsEmptyForUninitializedDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "literature.sqlite")

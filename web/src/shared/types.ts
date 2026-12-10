@@ -253,6 +253,7 @@ export type Report = {
   topics?: ReportTopics | null;
   papers: Paper[];
   errors: string[];
+  home?: {library_has_papers: boolean; page_size: number};
 };
 
 export type FeedbackRecord = {

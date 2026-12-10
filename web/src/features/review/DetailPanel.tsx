@@ -20,6 +20,7 @@ function abstractHtmlForDisplay(paper: Paper): string {
 export function DetailPanel({
   isUnread,
   markReadBusy,
+  actionsLoading,
   onMarkRead,
   onMarkWrong,
   onSave,
@@ -27,6 +28,7 @@ export function DetailPanel({
 }: {
   isUnread: boolean;
   markReadBusy: boolean;
+  actionsLoading: boolean;
   onMarkRead: () => void;
   onMarkWrong: () => void;
   onSave: () => void;
@@ -58,13 +60,13 @@ export function DetailPanel({
         <Button
           fullWidth
           size="sm"
-          isDisabled={markReadBusy}
+          isDisabled={markReadBusy || actionsLoading}
           variant="outline"
           onPress={onMarkRead}
         >
           {markReadBusy ? "Updating..." : isUnread ? "Mark as read" : "Mark as unread"}
         </Button>
-        <Button fullWidth size="sm" variant="outline" onPress={onSave}>
+        <Button fullWidth size="sm" variant="outline" isDisabled={actionsLoading} onPress={onSave}>
           {zoteroSaved ? "Saved" : "Save to Zotero"}
         </Button>
         <Button
@@ -72,6 +74,7 @@ export function DetailPanel({
           size="sm"
           variant={feedbackText ? "danger-soft" : "outline"}
           onPress={onMarkWrong}
+          isDisabled={actionsLoading}
         >
           Mark wrong
         </Button>
