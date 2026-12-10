@@ -61,19 +61,34 @@ func (s *Store) PaperByID(paperID int64) (*Paper, error) {
 	return &paper, nil
 }
 
+// UpsertPaper 按论文内容推导键后 upsert，ingest 走这条路径。同一篇文章可能
+// 早先没有 DOI、只按 URL 入了库（例如 DOI 曾被判错配清空），DOI 补齐后键会
+// 变成 doi:...，只按键查找会再插一行，而分类仍挂在旧行上；这里允许按 URL 键
+// 回退命中，沿用该行并把键修正为 DOI 键。
 func (s *Store) UpsertPaper(paper Paper, now time.Time) (int64, bool, error) {
-	return s.UpsertPaperWithKey(paper, paperKey(paper), now)
+	return s.upsertPaper(paper, paperKey(paper), now, true)
 }
 
 // UpsertPaperWithKey 以调用方给定的稳定键 upsert。enrichment 写回会补上 DOI，
 // 若按内容重新算键会把同一篇文章拆成多行，因此写回路径必须沿用原行已存储的键。
+// 键由调用方显式指定时不再做同 URL 归并：写回只负责原地更新它指定的那一行。
 func (s *Store) UpsertPaperWithKey(paper Paper, key string, now time.Time) (int64, bool, error) {
+	return s.upsertPaper(paper, key, now, false)
+}
+
+func (s *Store) upsertPaper(paper Paper, key string, now time.Time, mergeByURL bool) (int64, bool, error) {
 	if strings.TrimSpace(key) == "" {
 		return 0, false, fmt.Errorf("paper key cannot be blank")
 	}
 	existing, err := s.findPaperByKey(key)
 	if err != nil {
 		return 0, false, err
+	}
+	if existing == nil && mergeByURL && strings.HasPrefix(key, doiKeyPrefix) {
+		existing, err = s.findPaperByURLKey(paper.URL)
+		if err != nil {
+			return 0, false, err
+		}
 	}
 	if existing != nil {
 		merged := mergePaperContent(*existing, paper)
@@ -531,15 +546,30 @@ func classificationHasRealTopic(topicTagsJSON string, validTopicIDs map[string]s
 	return false
 }
 
+const (
+	doiKeyPrefix = "doi:"
+	urlKeyPrefix = "url:"
+)
+
 func paperKey(paper Paper) string {
 	doi := normalizeDOI(stringValue(paper.DOI))
 	if doi != "" {
-		return "doi:" + doi
+		return doiKeyPrefix + doi
 	}
 	if strings.TrimSpace(paper.URL) != "" {
-		return "url:" + strings.ToLower(strings.TrimSpace(paper.URL))
+		return urlKeyPrefix + strings.ToLower(strings.TrimSpace(paper.URL))
 	}
 	return "title:" + strings.ToLower(strings.TrimSpace(paper.Title))
+}
+
+// findPaperByURLKey 按 url: 键查找同一 URL 的旧行。DOI 从无到有时键形态会
+// 从 url: 变成 doi:，只按键直查会漏掉这行；这里用走索引的 url: 键精确回退。
+func (s *Store) findPaperByURLKey(url string) (*Paper, error) {
+	clean := strings.TrimSpace(url)
+	if clean == "" {
+		return nil, nil
+	}
+	return s.findPaperByKey(urlKeyPrefix + strings.ToLower(clean))
 }
 
 func normalizeDOI(value string) string {

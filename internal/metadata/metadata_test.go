@@ -569,3 +569,112 @@ func TestEnrichPaperKeepsDOIWhenCrossrefIsUnavailable(t *testing.T) {
 		t.Fatalf("expected doi to be kept, got %#v", enriched.DOI)
 	}
 }
+
+// 回归背景：Crossref 的 issued 是编入期次后的日期，RSS 给的是网络首发日期。
+// OUP 的 NAR 记录 issued 比 published-online 早一个月，只读 issued 就会把
+// 正确的 DOI 判成错配，进而清 DOI、撞上同 URL 的旧行。
+func TestEnrichPaperKeepsDOIWhenCrossrefOnlineDateMatches(t *testing.T) {
+	openAlexServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer openAlexServer.Close()
+	crossrefServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/works/10.1093/nar/gkag1260" {
+			_, _ = w.Write([]byte(`{"message":{"DOI":"10.1093/nar/gkag1260","title":["Structures of human ADAR2 reveal the effects of dsRNA helical defects on binding and editing specificity"],"issued":{"date-parts":[[2026,11,23]]},"published":{"date-parts":[[2026,11,23]]},"published-online":{"date-parts":[[2026,12,8]]},"container-title":["Nucleic Acids Research"]}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer crossrefServer.Close()
+
+	previousOpenAlex := openAlexBaseURL
+	previousCrossref := crossrefBaseURL
+	defer func() {
+		openAlexBaseURL = previousOpenAlex
+		crossrefBaseURL = previousCrossref
+	}()
+	openAlexBaseURL = openAlexServer.URL
+	crossrefBaseURL = crossrefServer.URL
+
+	paper := store.Paper{
+		Title:         "Structures of human ADAR2 reveal the effects of dsRNA helical defects on binding and editing specificity",
+		DOI:           stringPtr("10.1093/nar/gkag1260"),
+		PublishedDate: stringPtr("2026-12-08"),
+	}
+	enriched, doiRejected := EnrichPaper(paper)
+	if doiRejected {
+		t.Fatalf("unexpected doiRejected: published-online matches the stored date")
+	}
+	if enriched.DOI == nil || *enriched.DOI != "10.1093/nar/gkag1260" {
+		t.Fatalf("expected doi to be kept, got %#v", enriched.DOI)
+	}
+}
+
+// Science 的 Crossref 记录只有 print 期次日期，比 RSS 的首发日期晚两个月；
+// 这类网络首发到编入期次的滞后属于正常现象，不应判为错配。
+func TestEnrichPaperKeepsDOIWhenRecordDateLagsOnlineFirst(t *testing.T) {
+	openAlexServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer openAlexServer.Close()
+	crossrefServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/works/10.1126/science.aeh7895" {
+			_, _ = w.Write([]byte(`{"message":{"DOI":"10.1126/science.aeh7895","title":["A science paper about RNA"],"issued":{"date-parts":[[2026,11,12]]},"published":{"date-parts":[[2026,11,12]]},"published-print":{"date-parts":[[2026,11,12]]},"container-title":["Science"]}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer crossrefServer.Close()
+
+	previousOpenAlex := openAlexBaseURL
+	previousCrossref := crossrefBaseURL
+	defer func() {
+		openAlexBaseURL = previousOpenAlex
+		crossrefBaseURL = previousCrossref
+	}()
+	openAlexBaseURL = openAlexServer.URL
+	crossrefBaseURL = crossrefServer.URL
+
+	paper := store.Paper{Title: "A science paper about RNA", DOI: stringPtr("10.1126/science.aeh7895"), PublishedDate: stringPtr("2026-09-24")}
+	enriched, doiRejected := EnrichPaper(paper)
+	if doiRejected {
+		t.Fatalf("unexpected doiRejected: issue date lags the online-first date by two months")
+	}
+	if enriched.DOI == nil || *enriched.DOI != "10.1126/science.aeh7895" {
+		t.Fatalf("expected doi to be kept, got %#v", enriched.DOI)
+	}
+}
+
+// 容差只吸收月级滞后：超出窗口的记录仍然判错配，避免标题近似的旧论文 DOI 被采信。
+func TestEnrichPaperRejectsDOIWhenRecordDateBeyondTolerance(t *testing.T) {
+	openAlexServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer openAlexServer.Close()
+	crossrefServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/works/10.1000/blurry" {
+			_, _ = w.Write([]byte(`{"message":{"DOI":"10.1000/blurry","title":["RNA paper"],"issued":{"date-parts":[[2026,8,2]]},"container-title":["Neuron"]}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer crossrefServer.Close()
+
+	previousOpenAlex := openAlexBaseURL
+	previousCrossref := crossrefBaseURL
+	defer func() {
+		openAlexBaseURL = previousOpenAlex
+		crossrefBaseURL = previousCrossref
+	}()
+	openAlexBaseURL = openAlexServer.URL
+	crossrefBaseURL = crossrefServer.URL
+
+	paper := store.Paper{Title: "RNA paper", DOI: stringPtr("10.1000/blurry"), PublishedDate: stringPtr("2026-01-05")}
+	enriched, doiRejected := EnrichPaper(paper)
+	if !doiRejected {
+		t.Fatalf("expected doiRejected: record date is seven months off")
+	}
+	if enriched.DOI != nil {
+		t.Fatalf("expected doi to be cleared, got %#v", enriched.DOI)
+	}
+}

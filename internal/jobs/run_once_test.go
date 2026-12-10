@@ -484,12 +484,12 @@ func TestRepairRejectedDOIDegradesKeyCollisionToWarning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doiKeyedID, _, err := sqliteStore.UpsertPaper(store.Paper{
+	doiKeyedID, _, err := sqliteStore.UpsertPaperWithKey(store.Paper{
 		SourceURL: "https://example.com/feed",
 		Title:     "Shared article",
 		URL:       "https://example.com/article",
 		DOI:       testStringPtr("10.1000/rejected-doi"),
-	}, now.Add(time.Minute))
+	}, "doi:10.1000/rejected-doi", now.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}

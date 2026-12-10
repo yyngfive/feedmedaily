@@ -447,33 +447,13 @@ func (s *Store) ApplyCleanupOperations(ctx context.Context, operations []Cleanup
 			if operation.CanonicalPaperID <= 0 || operation.CanonicalPaperID == operation.CandidatePaperID {
 				return result, fmt.Errorf("invalid cleanup canonical paper for %s: canonical paper id %d", paperRecordLabel(*candidate), operation.CanonicalPaperID)
 			}
-			canonical, err := s.paperByIDTx(tx, operation.CanonicalPaperID)
+			merged, err := s.consolidateDuplicateTx(tx, operation.CandidatePaperID, operation.CanonicalPaperID, now)
 			if err != nil {
-				return result, fmt.Errorf("read canonical paper %d while cleaning %s: %w", operation.CanonicalPaperID, paperRecordLabel(*candidate), err)
+				return result, err
 			}
-			if canonical == nil {
+			if !merged {
 				result.Skipped++
 				continue
-			}
-			// 重复行的来源要在删除前读出来，它决定 DOI 是否能交给幸存行。
-			candidateKey, err := s.storedPaperKeyTx(tx, operation.CandidatePaperID)
-			if err != nil {
-				return result, fmt.Errorf("read stored key for %s: %w", paperRecordLabel(*candidate), err)
-			}
-			if err := s.repointPaperReferencesTx(tx, operation.CandidatePaperID, operation.CanonicalPaperID); err != nil {
-				return result, fmt.Errorf("move references from %s to %s: %w", paperRecordLabel(*candidate), paperRecordLabel(*canonical), err)
-			}
-			if err := s.markCleanupReviewsDeletedTx(tx, operation.CandidatePaperID, now); err != nil {
-				return result, fmt.Errorf("close reviews for %s: %w", paperRecordLabel(*candidate), err)
-			}
-			// 先删掉重复行再合并：paper_key 是 UNIQUE，幸存行只有在重复行让出
-			// doi: 键之后才能接管它。合并本身只读内存里的重复行快照，删除不
-			// 影响它写入的内容。
-			if _, err := tx.Exec(`DELETE FROM papers WHERE id = ?`, operation.CandidatePaperID); err != nil {
-				return result, fmt.Errorf("delete duplicate %s: %w", paperRecordLabel(*candidate), err)
-			}
-			if err := s.mergeDuplicatePaperTx(tx, *canonical, *candidate, candidateKey, now); err != nil {
-				return result, fmt.Errorf("merge %s into %s: %w", paperRecordLabel(*candidate), paperRecordLabel(*canonical), err)
 			}
 			result.DeletedDuplicates++
 		case CleanupOperationClearDOI:
@@ -489,6 +469,80 @@ func (s *Store) ApplyCleanupOperations(ctx context.Context, operations []Cleanup
 		return result, fmt.Errorf("commit cleanup transaction: %w", err)
 	}
 	return result, nil
+}
+
+// ConsolidateDuplicatePapers 把 candidate 行并入 canonical 行：引用、内容与身份
+// 键都转移到幸存行，然后删掉候选行。清理队列只处理未分类候选，而历史遗留的重复
+// 行常常两边都已分类，因此这里不检查候选行的分类状态，供一次性数据修复使用。
+func (s *Store) ConsolidateDuplicatePapers(ctx context.Context, candidateID int64, canonicalID int64, now time.Time) error {
+	if candidateID <= 0 || canonicalID <= 0 || candidateID == canonicalID {
+		return fmt.Errorf("invalid duplicate consolidation: candidate %d canonical %d", candidateID, canonicalID)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin duplicate consolidation: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	merged, err := s.consolidateDuplicateTx(tx, candidateID, canonicalID, now)
+	if err != nil {
+		return err
+	}
+	if !merged {
+		return fmt.Errorf("duplicate consolidation found no row for candidate %d or canonical %d", candidateID, canonicalID)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit duplicate consolidation: %w", err)
+	}
+	return nil
+}
+
+// consolidateDuplicateTx 在调用方的写事务里完成一次重复行合并，返回是否真的合并
+// 了一行：任一侧不存在时返回 false，由调用方决定跳过还是报错。
+func (s *Store) consolidateDuplicateTx(tx *sql.Tx, candidateID int64, canonicalID int64, now time.Time) (bool, error) {
+	candidate, err := s.paperByIDTx(tx, candidateID)
+	if err != nil {
+		return false, err
+	}
+	if candidate == nil {
+		return false, nil
+	}
+	canonical, err := s.paperByIDTx(tx, canonicalID)
+	if err != nil {
+		return false, fmt.Errorf("read canonical paper %d while cleaning %s: %w", canonicalID, paperRecordLabel(*candidate), err)
+	}
+	if canonical == nil {
+		return false, nil
+	}
+	// 重复行的来源要在删除前读出来，它决定 DOI 是否能交给幸存行。
+	candidateKey, err := s.storedPaperKeyTx(tx, candidateID)
+	if err != nil {
+		return false, fmt.Errorf("read stored key for %s: %w", paperRecordLabel(*candidate), err)
+	}
+	if err := s.repointPaperReferencesTx(tx, candidateID, canonicalID); err != nil {
+		return false, fmt.Errorf("move references from %s to %s: %w", paperRecordLabel(*candidate), paperRecordLabel(*canonical), err)
+	}
+	// 清理队列的候选行本来就没有分类，这里的转移是给"两边都已分类"的历史重复行
+	// 用的：分类按 classified_at 取最新，全部搬到幸存行不会丢历史也不会串味。
+	if len(s.classificationColumns) > 0 {
+		if _, err := tx.Exec(`UPDATE classifications SET paper_id = ? WHERE paper_id = ?`, canonicalID, candidateID); err != nil {
+			return false, fmt.Errorf("repoint classifications from %s: %w", paperRecordLabel(*candidate), err)
+		}
+	}
+	if err := s.markCleanupReviewsDeletedTx(tx, candidateID, now); err != nil {
+		return false, fmt.Errorf("close reviews for %s: %w", paperRecordLabel(*candidate), err)
+	}
+	// 先删掉重复行再合并：paper_key 是 UNIQUE，幸存行只有在重复行让出 doi: 键
+	// 之后才能接管它。合并本身只读内存里的重复行快照，删除不影响它写入的内容。
+	if _, err := tx.Exec(`DELETE FROM papers WHERE id = ?`, candidateID); err != nil {
+		return false, fmt.Errorf("delete duplicate %s: %w", paperRecordLabel(*candidate), err)
+	}
+	if err := s.mergeDuplicatePaperTx(tx, *canonical, *candidate, candidateKey, now); err != nil {
+		return false, fmt.Errorf("merge %s into %s: %w", paperRecordLabel(*candidate), paperRecordLabel(*canonical), err)
+	}
+	return true, nil
 }
 
 // ApplyCleanupReviewDecision applies one human decision transactionally and

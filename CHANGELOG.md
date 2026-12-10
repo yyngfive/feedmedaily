@@ -8,6 +8,11 @@ The latest released version is `0.8.1`. The next planned release is `0.8.2`, so 
 
 Changes since `0.8.1`:
 
+### Fixed
+
+- A paper no longer appears twice in the library when its DOI only becomes available one sync after the article itself. Sync now reuses the existing row that matches the article URL instead of adding a second entry, so the existing classification stays on the row that is shown.
+- DOI verification now compares against a publisher's online-first date and tolerates the month-level gap before an article is assigned to a print issue. Valid DOIs from online-first journals such as Nucleic Acids Research and Science are no longer discarded, and the DOI is no longer dropped from papers whose only mismatch was that issue-date lag.
+
 ## 0.8.1 (2026-12-10)
 
 Changes since `0.8.0`:
